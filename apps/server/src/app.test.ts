@@ -233,7 +233,7 @@ describe("gateway", () => {
     }
   });
 
-  it("allows only one running agent and can stop it", async () => {
+  it("runs two sessions at once and still refuses a second message in the same one", async () => {
     process.env.CURSOR_API_KEY = secret;
     process.env.CURSOR_API_KEYS = "cursor_other_key_super_secret_ccc3";
     process.env.CURSOR_CLI_BIN = `node ${fixture}`;
@@ -256,22 +256,30 @@ describe("gateway", () => {
     const second = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
       res.json(),
     )) as SessionResponse;
-    const rejected = await fetch(`http://127.0.0.1:${port}/api/sessions/${second.id}/messages`, {
+    const parallel = await fetch(`http://127.0.0.1:${port}/api/sessions/${second.id}/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "再来一条" }),
+      body: JSON.stringify({ text: "同时跑" }),
     });
-    expect(rejected.status).toBe(409);
-    expect(await rejected.json()).toEqual({ message: "已有任务在运行" });
+    expect(parallel.status).toBe(200);
+    await waitFor(async () => {
+      const health = (await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json())) as HealthResponse;
+      return health.runningSessionIds.length === 2;
+    });
+    const again = await fetch(`http://127.0.0.1:${port}/api/sessions/${first.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "同一会话再来" }),
+    });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ message: "这个会话已有任务在运行" });
     const stopped = await fetch(`http://127.0.0.1:${port}/api/sessions/${first.id}/stop`, { method: "POST" });
     expect(stopped.status).toBe(200);
     await waitFor(async () => {
-      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${first.id}`).then((res) =>
-        res.json(),
-      )) as SessionResponse;
-      return session.status === "done" || session.status === "error";
+      const health = (await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json())) as HealthResponse;
+      return health.runningSessionIds.length === 1 && health.runningSessionIds[0] === second.id;
     });
-    expect(running?.spawns).toHaveLength(1);
+    expect(running?.spawns).toHaveLength(2);
   });
 
   it("switches keys before any reply and keeps both secrets out of the session", async () => {

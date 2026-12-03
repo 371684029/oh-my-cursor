@@ -205,9 +205,6 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   async function openSession(id: string): Promise<string | null> {
-    if (health.value?.busy && health.value.runningSessionId && health.value.runningSessionId !== id) {
-      return "当前有任务在运行";
-    }
     const session = await getSession(id);
     socket?.close();
     socket = null;
@@ -329,6 +326,9 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   const usageLine = computed(() => (usageTotals.value ? `累计 ${formatUsageBrief(usageTotals.value)}` : ""));
+  const othersRunning = computed(
+    () => sessions.value.filter((item) => item.status === "running" && item.id !== sessionId.value).length,
+  );
   const contextLine = computed(() => {
     const tokens = lastUsage.value?.inputTokens ?? 0;
     const percent = contextPercent(config.value?.model ?? "", tokens);
@@ -350,6 +350,7 @@ export const useSessionStore = defineStore("session", () => {
     wsNotice,
     usageTotals,
     usageLine,
+    othersRunning,
     contextLine,
     busy,
     connection,

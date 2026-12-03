@@ -78,7 +78,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
   const sockets = new WebSocketServer({ server, path: "/ws" });
   const clients = new Map<string, Set<WebSocket>>();
   const spawns: SpawnRecord[] = [];
-  let current: Attempt | null = null;
+  const runs = new Map<string, Attempt>();
   let attemptSeq = 0;
 
   app.use(express.json({ limit: "1mb" }));
@@ -135,12 +135,13 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const keyConfigured = keyCount > 0;
     const cliAvailable = commandExists(command.cmd);
     const workspaceValid = Boolean(config.workspaceRoot && validateWorkspace(config.workspaceRoot));
-    const busy = current !== null;
+    const ids = [...runs.keys()];
+    const busy = ids.length > 0;
     let message = "已连接";
     if (!keyConfigured) message = "未配置密钥";
     else if (!workspaceValid) message = "仓库路径无效";
     else if (!cliAvailable) message = "命令行不可用";
-    else if (busy) message = "已有任务在运行";
+    else if (busy) message = ids.length === 1 ? "1 个会话正在运行" : `${ids.length} 个会话正在运行`;
     res.json({
       ok: keyConfigured && cliAvailable && workspaceValid,
       keyConfigured,
@@ -148,7 +149,8 @@ export function createApp(options: AppOptions = {}): RunningApp {
       cliAvailable,
       workspaceValid,
       busy,
-      runningSessionId: current?.sessionId,
+      runningSessionId: ids[0],
+      runningSessionIds: ids,
       message,
     });
   });
@@ -230,7 +232,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 404, { message: "找不到会话" });
       return;
     }
-    if (current?.sessionId === req.params.id) {
+    if (runs.has(req.params.id)) {
       sendJson(res, 409, { message: "当前有任务在运行" });
       return;
     }
@@ -329,8 +331,8 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 400, { message: "未配置密钥" });
       return;
     }
-    if (current) {
-      sendJson(res, 409, { message: "已有任务在运行" });
+    if (runs.has(req.params.id)) {
+      sendJson(res, 409, { message: "这个会话已有任务在运行" });
       return;
     }
     const session = sessions.read(req.params.id);
@@ -393,13 +395,14 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 404, { message: "找不到会话" });
       return;
     }
-    if (!current || current.sessionId !== req.params.id) {
+    const attempt = runs.get(req.params.id);
+    if (!attempt) {
       sendJson(res, 409, { message: "没有正在运行的任务" });
       return;
     }
     logs.append(req.params.id, stamp({ kind: "system", summary: "已停止", raw: {} }));
-    current.stopped = true;
-    current.child.kill("SIGTERM");
+    attempt.stopped = true;
+    attempt.child.kill("SIGTERM");
     res.json({ ok: true });
   });
 
@@ -471,7 +474,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
   ): void {
     const key = keys[offset];
     if (!key) {
-      current = null;
+      runs.delete(session.id);
       finish(session.id, 1, "密钥不可用");
       return;
     }
@@ -489,7 +492,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       failureText: "",
       keyId: key.id,
     };
-    current = attempt;
+    runs.set(session.id, attempt);
     spawns.push({
       cmd: command.cmd,
       args,
@@ -507,13 +510,15 @@ export function createApp(options: AppOptions = {}): RunningApp {
         spawnImpl: options.spawnImpl,
         onLine: (line) => onCliLine(session.id, line),
         onStderr: (stderr) => {
-          if (current?.id === attempt.id) current.failureText += `\n${stderr}`;
+          const liveRun = runs.get(session.id);
+          if (liveRun?.id === attempt.id) liveRun.failureText += `\n${stderr}`;
           const live = sessions.read(session.id);
           if (!live) return;
           logs.append(live.id, stamp({ kind: "error", summary: "标准错误", raw: { text: stderr } }));
         },
         onError: () => {
-          if (current?.id === attempt.id) current.spawnFailed = true;
+          const liveRun = runs.get(session.id);
+          if (liveRun?.id === attempt.id) liveRun.spawnFailed = true;
           const live = sessions.read(session.id);
           if (!live) return;
           pushEvent(live, { type: "session.error", message: "启动失败", code: "spawn" }, {
@@ -526,7 +531,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       });
     } catch {
       attempt.spawnFailed = true;
-      current = null;
+      runs.delete(session.id);
       finish(session.id, 1, "启动失败", "spawn");
     }
   }
@@ -556,7 +561,8 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const produced = interpreted.effects.some(
       (effect) => effect.type === "delta" || effect.type === "tool-started" || effect.type === "tool-finished",
     );
-    if (produced && current?.sessionId === sessionId) current.sawOutput = true;
+    const run = runs.get(sessionId);
+    if (produced && run) run.sawOutput = true;
     logs.append(session.id, stamp({ kind: interpreted.logKind, summary: interpreted.summary, raw: interpreted.raw }));
     for (const effect of interpreted.effects) {
       if (effect.type === "init") {
@@ -601,8 +607,9 @@ export function createApp(options: AppOptions = {}): RunningApp {
           durationMs: effect.durationMs,
         });
       } else if (effect.type === "turn-finished" && !effect.ok) {
-        if (current?.sessionId === session.id && !current.sawOutput) {
-          current.failureText += `\n${JSON.stringify(interpreted.raw)}`;
+        const run = runs.get(session.id);
+        if (run && !run.sawOutput) {
+          run.failureText += `\n${JSON.stringify(interpreted.raw)}`;
         } else {
           pushEvent(session, { type: "session.error", message: "运行失败", code: "result" });
         }
@@ -620,7 +627,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     code: number,
     mode: ChatMode,
   ): void {
-    const attempt = current;
+    const attempt = runs.get(sessionId);
     if (!attempt || attempt.id !== attemptId) return;
     const rotatable =
       !attempt.stopped &&
@@ -638,14 +645,14 @@ export function createApp(options: AppOptions = {}): RunningApp {
       }));
       const live = sessions.read(sessionId);
       if (!live) {
-        current = null;
+        runs.delete(sessionId);
         return;
       }
       beginRun(live, text, resumeId, keys, offset + 1, mode);
       return;
     }
     if (code === 0) pool.preferId(attempt.keyId);
-    current = null;
+    if (runs.get(sessionId)?.id === attemptId) runs.delete(sessionId);
     const live = sessions.read(sessionId);
     if (!live) return;
     if (!attempt.spawnFailed && code !== 0 && live.status !== "error") {
@@ -664,11 +671,11 @@ export function createApp(options: AppOptions = {}): RunningApp {
     server,
     spawns,
     async close() {
-      if (current) {
-        current.stopped = true;
-        current.child.kill("SIGTERM");
-        current = null;
+      for (const attempt of runs.values()) {
+        attempt.stopped = true;
+        attempt.child?.kill("SIGTERM");
       }
+      runs.clear();
       await new Promise<void>((resolve) => {
         sockets.close();
         server.close(() => resolve());

@@ -75,7 +75,8 @@ async function remove(id: string, event: Event): Promise<void> {
       @click="choose(session.id)"
     >
       <span class="name">{{ session.title || "未命名" }}</span>
-      <span class="when">{{ relativeTime(session.updatedAt) }}</span>
+      <span v-if="session.status === 'running'" class="when">进行中</span>
+      <span v-else class="when">{{ relativeTime(session.updatedAt) }}</span>
       <span class="remove" title="删除" @click="remove(session.id, $event)">×</span>
     </button>
   </aside>

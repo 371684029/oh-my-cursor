@@ -63,6 +63,7 @@ export interface HealthResponse {
   workspaceValid: boolean;
   busy: boolean;
   runningSessionId?: string;
+  runningSessionIds: string[];
   message: string;
 }
 
