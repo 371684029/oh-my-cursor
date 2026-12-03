@@ -1,0 +1,79 @@
+import type { Block, ViewItem, ViewTool } from "./types.js";
+
+function resultOk(result: unknown): boolean {
+  if (result && typeof result === "object" && "ok" in result) {
+    return Boolean((result as { ok?: unknown }).ok);
+  }
+  return true;
+}
+
+function findTool(items: ViewItem[], toolCallId: string): ViewTool | undefined {
+  for (const item of items) {
+    const tool = item.tools.find((candidate) => candidate.id === toolCallId);
+    if (tool) return tool;
+  }
+  return undefined;
+}
+
+export function blocksToView(blocks: Block[]): ViewItem[] {
+  const items: ViewItem[] = [];
+  const ensureAssistant = (): ViewItem => {
+    const last = items[items.length - 1];
+    if (last && last.role === "assistant") return last;
+    const created: ViewItem = {
+      id: `a-${items.length}`,
+      role: "assistant",
+      text: "",
+      tools: [],
+      files: [],
+    };
+    items.push(created);
+    return created;
+  };
+
+  blocks.forEach((block, index) => {
+    if (block.kind === "user") {
+      items.push({ id: `u-${index}`, role: "user", text: block.text, tools: [], files: [] });
+      return;
+    }
+    const event = block.event;
+    switch (event.type) {
+      case "assistant.delta": {
+        if (!event.text) break;
+        ensureAssistant().text += event.text;
+        break;
+      }
+      case "tool.started": {
+        ensureAssistant().tools.push({
+          id: event.toolCallId,
+          name: event.name,
+          args: event.args,
+          status: "running",
+          output: "",
+        });
+        break;
+      }
+      case "tool.output": {
+        const tool = findTool(items, event.toolCallId);
+        if (tool) tool.output += event.chunk;
+        break;
+      }
+      case "tool.finished": {
+        const tool = findTool(items, event.toolCallId);
+        if (tool) tool.status = resultOk(event.result) ? "done" : "error";
+        break;
+      }
+      case "file.changed": {
+        ensureAssistant().files.push({ path: event.path, op: event.op });
+        break;
+      }
+      case "session.error": {
+        items.push({ id: `e-${index}`, role: "error", text: event.message, tools: [], files: [] });
+        break;
+      }
+      default:
+        break;
+    }
+  });
+  return items;
+}

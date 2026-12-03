@@ -1,0 +1,11 @@
+# Local exploration clones (not vendored)
+oh-my-llm/
+omx-cursor/
+
+# Dependencies / build
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*

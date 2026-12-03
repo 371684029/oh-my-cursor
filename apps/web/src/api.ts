@@ -1,0 +1,72 @@
+import type {
+  ConfigResponse,
+  HealthResponse,
+  LogKind,
+  LogResponse,
+  LogSummary,
+  SessionResponse,
+  SessionSummary,
+} from "@oh-my-cursor/protocol";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  const data = (await response.json().catch(() => ({}))) as { message?: string };
+  if (!response.ok) throw new ApiError(response.status, data.message || "请求失败");
+  return data as T;
+}
+
+export function getHealth(): Promise<HealthResponse> {
+  return request("/api/health");
+}
+
+export function getConfig(): Promise<ConfigResponse> {
+  return request("/api/config");
+}
+
+export function putConfig(body: { workspaceRoot: string; cursorBin: string; model: string }): Promise<ConfigResponse> {
+  return request("/api/config", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function createSession(): Promise<SessionResponse> {
+  return request("/api/sessions", { method: "POST" });
+}
+
+export function listSessions(): Promise<SessionSummary[]> {
+  return request("/api/sessions");
+}
+
+export function getSession(id: string): Promise<SessionResponse> {
+  return request(`/api/sessions/${id}`);
+}
+
+export function postMessage(id: string, text: string): Promise<{ ok: boolean }> {
+  return request(`/api/sessions/${id}/messages`, { method: "POST", body: JSON.stringify({ text }) });
+}
+
+export function stopSession(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/sessions/${id}/stop`, { method: "POST" });
+}
+
+export function listLogs(): Promise<LogSummary[]> {
+  return request("/api/logs");
+}
+
+export function getLog(id: string, kind?: LogKind): Promise<LogResponse> {
+  const query = kind ? `?kind=${encodeURIComponent(kind)}` : "";
+  return request(`/api/logs/${id}${query}`);
+}

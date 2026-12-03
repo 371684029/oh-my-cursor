@@ -1,0 +1,222 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import type { LogEntry, LogKind, LogSummary } from "@oh-my-cursor/protocol";
+import { getLog, listLogs } from "../api";
+
+const route = useRoute();
+const router = useRouter();
+const runs = ref<LogSummary[]>([]);
+const entries = ref<LogEntry[]>([]);
+const kind = ref<LogKind | "">("");
+const pane = ref<HTMLElement | null>(null);
+const filters: Array<{ id: LogKind | ""; label: string }> = [
+  { id: "", label: "全部" },
+  { id: "system", label: "系统" },
+  { id: "assistant", label: "助手" },
+  { id: "tool", label: "工具" },
+  { id: "result", label: "结果" },
+  { id: "error", label: "错误" },
+];
+const kindLabel: Record<LogKind, string> = {
+  system: "系统",
+  assistant: "助手",
+  tool: "工具",
+  result: "结果",
+  error: "错误",
+};
+
+const selectedId = computed(() => (typeof route.params.id === "string" ? route.params.id : ""));
+
+function formatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const time = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
+  if (date.toDateString() === new Date().toDateString()) return `今天 ${time}`;
+  return `${new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(date)} ${time}`;
+}
+
+async function scroll(): Promise<void> {
+  await nextTick();
+  if (pane.value) pane.value.scrollTop = pane.value.scrollHeight;
+}
+
+async function load(): Promise<void> {
+  try {
+    runs.value = await listLogs();
+  } catch {
+    runs.value = [];
+  }
+  if (!selectedId.value && runs.value[0]) {
+    await router.replace(`/logs/${runs.value[0].id}`);
+    return;
+  }
+  if (!selectedId.value) {
+    entries.value = [];
+    return;
+  }
+  try {
+    const log = await getLog(selectedId.value, kind.value || undefined);
+    entries.value = log.entries;
+    await scroll();
+  } catch {
+    entries.value = [];
+  }
+}
+
+function choose(id: string): void {
+  void router.push(`/logs/${id}`);
+}
+
+let timer = 0;
+onMounted(() => {
+  void load();
+  timer = window.setInterval(() => void load(), 1500);
+});
+onUnmounted(() => window.clearInterval(timer));
+watch([selectedId, kind], () => void load());
+</script>
+
+<template>
+  <section class="logs">
+    <aside class="runs">
+      <p v-if="runs.length === 0" class="empty">暂无日志</p>
+      <button
+        v-for="run in runs"
+        :key="run.id"
+        type="button"
+        class="run"
+        :class="{ active: run.id === selectedId }"
+        @click="choose(run.id)"
+      >
+        <span>{{ formatTime(run.time) }}</span>
+        <span class="run-status">{{ run.status }}</span>
+      </button>
+    </aside>
+    <div class="records">
+      <div class="filters">
+        <button
+          v-for="filter in filters"
+          :key="filter.label"
+          type="button"
+          class="ghost"
+          :class="{ active: kind === filter.id }"
+          @click="kind = filter.id"
+        >
+          {{ filter.label }}
+        </button>
+      </div>
+      <div ref="pane" class="entries">
+        <p v-if="entries.length === 0" class="empty">暂无日志</p>
+        <article v-for="(entry, index) in entries" :key="`${entry.time}-${index}`" class="entry">
+          <div class="entry-line">
+            <span class="entry-time">{{ formatTime(entry.time) }}</span>
+            <span class="entry-kind">{{ kindLabel[entry.kind] }}</span>
+            <span class="entry-summary">{{ entry.summary }}</span>
+          </div>
+          <details>
+            <summary>原始内容</summary>
+            <pre class="raw">{{ JSON.stringify(entry.raw, null, 2) }}</pre>
+          </details>
+        </article>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.logs {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+}
+
+.runs,
+.entries {
+  overflow: auto;
+}
+
+.runs {
+  border-right: 1px solid var(--bg-divider);
+  background: var(--bg-sidebar);
+}
+
+.run {
+  width: 100%;
+  min-height: var(--row-height);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+
+.run.active,
+.run:hover {
+  background: var(--bg-hover);
+}
+
+.run-status,
+.entry-time,
+.entry-kind {
+  color: var(--text-secondary);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--bg-divider);
+}
+
+.filters .ghost.active {
+  background: var(--bg-hover);
+}
+
+.entries {
+  padding: 8px 12px 16px;
+}
+
+.entry {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--bg-divider);
+}
+
+.entry-line {
+  display: flex;
+  gap: 10px;
+}
+
+.entry-summary {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+summary {
+  color: var(--text-muted);
+  cursor: pointer;
+  margin-top: 4px;
+}
+
+.empty {
+  color: var(--text-muted);
+  padding: 16px 10px;
+}
+
+@media (max-width: 720px) {
+  .logs {
+    grid-template-columns: 1fr;
+    grid-template-rows: 180px minmax(0, 1fr);
+  }
+
+  .runs {
+    border-right: 0;
+    border-bottom: 1px solid var(--bg-divider);
+  }
+}
+</style>
