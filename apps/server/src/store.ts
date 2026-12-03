@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import type { ConfigResponse, LogEntry, LogKind, LogSummary, SessionResponse } from "@oh-my-cursor/protocol";
 
+export type StoredConfig = Omit<ConfigResponse, "keys">;
+
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function defaultHome(): string {
@@ -52,8 +54,8 @@ function readJson<T>(file: string): T | null {
 export function configStore(home: string) {
   const file = path.join(home, "config.json");
   return {
-    read(): ConfigResponse {
-      const parsed = readJson<Partial<ConfigResponse>>(file);
+    read(): StoredConfig {
+      const parsed = readJson<Partial<StoredConfig>>(file);
       return {
         workspaceRoot: typeof parsed?.workspaceRoot === "string" ? parsed.workspaceRoot : "",
         cursorBin: typeof parsed?.cursorBin === "string" ? parsed.cursorBin : "",
@@ -61,9 +63,14 @@ export function configStore(home: string) {
         approval: "force",
       };
     },
-    write(config: ConfigResponse): void {
+    write(config: StoredConfig): void {
       fs.mkdirSync(home, { recursive: true });
-      const next: ConfigResponse = { ...config, approval: "force" };
+      const next: StoredConfig = {
+        workspaceRoot: config.workspaceRoot,
+        cursorBin: config.cursorBin,
+        model: config.model,
+        approval: "force",
+      };
       fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
     },
   };

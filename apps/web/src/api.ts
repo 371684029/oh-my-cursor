@@ -1,6 +1,7 @@
 import type {
   ConfigResponse,
   HealthResponse,
+  KeyHint,
   LogKind,
   LogResponse,
   LogSummary,
@@ -60,6 +61,14 @@ export function postMessage(id: string, text: string): Promise<{ ok: boolean }> 
 
 export function stopSession(id: string): Promise<{ ok: boolean }> {
   return request(`/api/sessions/${id}/stop`, { method: "POST" });
+}
+
+export function addKey(token: string): Promise<KeyHint> {
+  return request("/api/keys", { method: "POST", body: JSON.stringify({ token }) });
+}
+
+export function removeKey(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/keys/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export function listLogs(): Promise<LogSummary[]> {

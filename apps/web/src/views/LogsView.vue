@@ -144,11 +144,11 @@ watch([selectedId, kind], () => void load());
 
 .run {
   width: 100%;
-  min-height: var(--row-height);
+  min-height: 44px;
   display: flex;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 12px;
+  padding: 10px 16px;
   background: transparent;
   border: 0;
   text-align: left;
@@ -168,8 +168,8 @@ watch([selectedId, kind], () => void load());
 .filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 8px;
+  gap: 6px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--bg-divider);
 }
 
@@ -178,11 +178,11 @@ watch([selectedId, kind], () => void load());
 }
 
 .entries {
-  padding: 8px 12px 16px;
+  padding: 8px 28px 28px;
 }
 
 .entry {
-  padding: 8px 0;
+  padding: 14px 0;
   border-bottom: 1px solid var(--bg-divider);
 }
 

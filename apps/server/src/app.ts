@@ -4,20 +4,37 @@ import { WebSocketServer, type WebSocket } from "ws";
 import {
   configBodySchema,
   interpretCliLine,
+  keyBodySchema,
   messageBodySchema,
   type AgentEvent,
+  type ConfigResponse,
   type LogEntry,
   type LogKind,
   type SessionResponse,
 } from "@oh-my-cursor/protocol";
+import { hintOf, isAuthFailure, KeyPool, type PoolKey } from "./keys.js";
 import { redact } from "./redact.js";
 import { agentArgs, resolveCommand, startProcess, type SpawnFn, type SpawnRecord } from "./runner.js";
-import { commandExists, configStore, defaultHome, isSessionId, logStore, sessionStore, validateWorkspace } from "./store.js";
+import {
+  commandExists,
+  configStore,
+  defaultHome,
+  isSessionId,
+  logStore,
+  sessionStore,
+  type StoredConfig,
+  validateWorkspace,
+} from "./store.js";
 
-interface Running {
+interface Attempt {
+  id: number;
   sessionId: string;
   child: ReturnType<SpawnFn>;
-  startedFailed: boolean;
+  stopped: boolean;
+  spawnFailed: boolean;
+  sawOutput: boolean;
+  failureText: string;
+  keyId: string;
 }
 
 export interface AppOptions {
@@ -42,19 +59,21 @@ export function createApp(options: AppOptions = {}): RunningApp {
   const configs = configStore(home);
   const sessions = sessionStore(home);
   const logs = logStore(home);
+  const pool = new KeyPool(home);
   const app = express();
   const server = createServer(app);
   const sockets = new WebSocketServer({ server, path: "/ws" });
   const clients = new Map<string, Set<WebSocket>>();
   const spawns: SpawnRecord[] = [];
-  let current: Running | null = null;
+  let current: Attempt | null = null;
+  let attemptSeq = 0;
 
   app.use(express.json({ limit: "1mb" }));
 
-  const secret = () => process.env.CURSOR_API_KEY;
+  const secrets = () => pool.secrets();
 
   function stamp(entry: Omit<LogEntry, "time">): LogEntry {
-    return { time: new Date().toISOString(), ...redact(entry, secret()) };
+    return { time: new Date().toISOString(), ...redact(entry, secrets()) };
   }
 
   function broadcast(sessionId: string, payload: unknown): void {
@@ -65,11 +84,11 @@ export function createApp(options: AppOptions = {}): RunningApp {
   }
 
   function save(session: SessionResponse): void {
-    sessions.write(redact(session, secret()));
+    sessions.write(redact(session, secrets()));
   }
 
   function pushEvent(session: SessionResponse, event: AgentEvent, log?: Omit<LogEntry, "time">): void {
-    const safe = redact(event, secret());
+    const safe = redact(event, secrets());
     session.blocks.push({ kind: "event", event: safe });
     if (event.type === "session.error") session.status = "error";
     if (event.type === "session.finished") {
@@ -81,6 +100,17 @@ export function createApp(options: AppOptions = {}): RunningApp {
     broadcast(session.id, { type: "event", event: safe });
   }
 
+  function published(config: StoredConfig): ConfigResponse {
+    return { ...config, keys: pool.hints() };
+  }
+
+  function childEnv(secret: string): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    env.CURSOR_API_KEY = secret;
+    delete env.CURSOR_API_KEYS;
+    return env;
+  }
+
   function titles(): Map<string, string> {
     return new Map(sessions.list().map((session) => [session.id, session.title]));
   }
@@ -88,7 +118,8 @@ export function createApp(options: AppOptions = {}): RunningApp {
   app.get("/api/health", (_req, res) => {
     const config = configs.read();
     const command = resolveCommand(config.cursorBin);
-    const keyConfigured = Boolean(secret());
+    const keyCount = pool.list().length;
+    const keyConfigured = keyCount > 0;
     const cliAvailable = commandExists(command.cmd);
     const workspaceValid = Boolean(config.workspaceRoot && validateWorkspace(config.workspaceRoot));
     const busy = current !== null;
@@ -100,6 +131,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     res.json({
       ok: keyConfigured && cliAvailable && workspaceValid,
       keyConfigured,
+      keyCount,
       cliAvailable,
       workspaceValid,
       busy,
@@ -108,7 +140,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
   });
 
   app.get("/api/config", (_req, res) => {
-    res.json(configs.read());
+    res.json(published(configs.read()));
   });
 
   app.put("/api/config", (req, res) => {
@@ -119,8 +151,12 @@ export function createApp(options: AppOptions = {}): RunningApp {
     }
     const cursorBin = parsed.data.cursorBin.trim();
     const model = parsed.data.model.trim();
-    const key = secret();
-    if (/[\0\r\n]/.test(cursorBin) || /[\0\r\n]/.test(model) || (key && key.length >= 8 && cursorBin.includes(key))) {
+    const known = secrets();
+    if (
+      /[\0\r\n]/.test(cursorBin) ||
+      /[\0\r\n]/.test(model) ||
+      known.some((secret) => cursorBin.includes(secret) || model.includes(secret))
+    ) {
       sendJson(res, 400, { message: "配置无效" });
       return;
     }
@@ -131,7 +167,30 @@ export function createApp(options: AppOptions = {}): RunningApp {
     }
     const config = { workspaceRoot, cursorBin, model, approval: "force" as const };
     configs.write(config);
-    res.json(config);
+    res.json(published(config));
+  });
+
+  app.post("/api/keys", (req, res) => {
+    const parsed = keyBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: "密钥无效" });
+      return;
+    }
+    const added = pool.add(parsed.data.token);
+    if (!added.ok) {
+      sendJson(res, 400, { message: added.message });
+      return;
+    }
+    res.json(added.hint);
+  });
+
+  app.delete("/api/keys/:id", (req, res) => {
+    const removed = pool.remove(req.params.id);
+    if (!removed.ok) {
+      sendJson(res, removed.status, { message: removed.message });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   app.get("/api/sessions", (_req, res) => {
@@ -149,7 +208,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 404, { message: "找不到会话" });
       return;
     }
-    res.json(redact(session, secret()));
+    res.json(redact(session, secrets()));
   });
 
   app.post("/api/sessions/:id/messages", (req, res) => {
@@ -158,7 +217,8 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 400, { message: "请输入内容" });
       return;
     }
-    if (!secret()) {
+    const keys = pool.order();
+    if (keys.length === 0) {
       sendJson(res, 400, { message: "未配置密钥" });
       return;
     }
@@ -169,10 +229,6 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const session = sessions.read(req.params.id);
     if (!session) {
       sendJson(res, 404, { message: "找不到会话" });
-      return;
-    }
-    if (session.blocks.some((block) => block.kind === "user")) {
-      sendJson(res, 400, { message: "这一版每次对话只发送一条" });
       return;
     }
     const config = configs.read();
@@ -186,61 +242,21 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 400, { message: "命令行不可用" });
       return;
     }
-    const text = redact(parsed.data.text, secret());
+    const text = redact(parsed.data.text, secrets());
     session.blocks.push({ kind: "user", text });
-    session.title = text.replace(/\s+/g, " ").trim().slice(0, 24) || "未命名";
+    if (!session.title || session.title === "未命名") {
+      session.title = text.replace(/\s+/g, " ").trim().slice(0, 24) || "未命名";
+    }
     session.cwd = workspace;
     session.status = "running";
     save(session);
     logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text } }));
-
-    const args = agentArgs(command.prefix, text, config.model);
-    spawns.push({
-      cmd: command.cmd,
-      args,
-      cwd: workspace,
-      envHasKey: Boolean(secret()),
-    });
-    let child: Running["child"];
-    try {
-      child = startProcess({
-        cmd: command.cmd,
-        args,
-        cwd: workspace,
-        spawnImpl: options.spawnImpl,
-        onLine: (line) => onCliLine(session.id, line),
-        onStderr: (stderr) => {
-          const live = sessions.read(session.id);
-          if (!live) return;
-          logs.append(live.id, stamp({ kind: "error", summary: "标准错误", raw: { text: stderr } }));
-        },
-        onError: () => {
-          if (current?.sessionId === session.id) current.startedFailed = true;
-          const live = sessions.read(session.id);
-          if (!live) return;
-          pushEvent(live, { type: "session.error", message: "启动失败", code: "spawn" }, {
-            kind: "error",
-            summary: "启动失败",
-            raw: {},
-          });
-        },
-        onClose: (code) => onClose(session.id, code),
-      });
-    } catch {
-      pushEvent(session, { type: "session.error", message: "启动失败", code: "spawn" }, {
-        kind: "error",
-        summary: "启动失败",
-        raw: {},
-      });
-      sendJson(res, 500, { message: "启动失败" });
-      return;
-    }
-    current = { sessionId: session.id, child, startedFailed: false };
     pushEvent(session, { type: "session.started", sessionId: session.id, cwd: workspace }, {
       kind: "system",
       summary: "开始启动",
       raw: { cwd: workspace },
     });
+    beginRun(session, text, session.cliSessionId, keys, 0);
     res.json({ ok: true, sessionId: session.id });
   });
 
@@ -254,6 +270,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       return;
     }
     logs.append(req.params.id, stamp({ kind: "system", summary: "已停止", raw: {} }));
+    current.stopped = true;
     current.child.kill("SIGTERM");
     res.json({ ok: true });
   });
@@ -272,7 +289,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 400, { message: "筛选无效" });
       return;
     }
-    const entries = logs.read(req.params.id, kind ? (kind as LogKind) : undefined).map((entry) => redact(entry, secret()));
+    const entries = logs.read(req.params.id, kind ? (kind as LogKind) : undefined).map((entry) => redact(entry, secrets()));
     if (entries.length === 0 && !logs.read(req.params.id).length) {
       sendJson(res, 404, { message: "找不到日志" });
       return;
@@ -301,20 +318,108 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const group = clients.get(sessionId) ?? new Set<WebSocket>();
     group.add(socket);
     clients.set(sessionId, group);
-    socket.send(JSON.stringify({ type: "replay", blocks: redact(session.blocks, secret()) }));
+    socket.send(JSON.stringify({ type: "replay", blocks: redact(session.blocks, secrets()) }));
     socket.on("close", () => {
       group.delete(socket);
     });
   });
 
+  function beginRun(
+    session: SessionResponse,
+    text: string,
+    resumeId: string | undefined,
+    keys: PoolKey[],
+    offset: number,
+  ): void {
+    const key = keys[offset];
+    if (!key) {
+      current = null;
+      finish(session.id, 1, "密钥不可用");
+      return;
+    }
+    const config = configs.read();
+    const command = resolveCommand(config.cursorBin);
+    const args = agentArgs(command.prefix, text, config.model, resumeId);
+    const env = childEnv(key.secret);
+    const attempt: Attempt = {
+      id: ++attemptSeq,
+      sessionId: session.id,
+      child: undefined as unknown as Attempt["child"],
+      stopped: false,
+      spawnFailed: false,
+      sawOutput: false,
+      failureText: "",
+      keyId: key.id,
+    };
+    current = attempt;
+    spawns.push({
+      cmd: command.cmd,
+      args,
+      cwd: session.cwd,
+      envHasKey: Boolean(env.CURSOR_API_KEY),
+      keyHint: hintOf(key.secret),
+      envHasPool: Boolean(env.CURSOR_API_KEYS),
+    });
+    try {
+      attempt.child = startProcess({
+        cmd: command.cmd,
+        args,
+        cwd: session.cwd,
+        env,
+        spawnImpl: options.spawnImpl,
+        onLine: (line) => onCliLine(session.id, line),
+        onStderr: (stderr) => {
+          if (current?.id === attempt.id) current.failureText += `\n${stderr}`;
+          const live = sessions.read(session.id);
+          if (!live) return;
+          logs.append(live.id, stamp({ kind: "error", summary: "标准错误", raw: { text: stderr } }));
+        },
+        onError: () => {
+          if (current?.id === attempt.id) current.spawnFailed = true;
+          const live = sessions.read(session.id);
+          if (!live) return;
+          pushEvent(live, { type: "session.error", message: "启动失败", code: "spawn" }, {
+            kind: "error",
+            summary: "启动失败",
+            raw: {},
+          });
+        },
+        onClose: (code) => settle(attempt.id, session.id, text, resumeId, keys, offset, code),
+      });
+    } catch {
+      attempt.spawnFailed = true;
+      current = null;
+      finish(session.id, 1, "启动失败", "spawn");
+    }
+  }
+
+  function finish(sessionId: string, code: number, message: string, errorCode = "exit"): void {
+    const live = sessions.read(sessionId);
+    if (!live) return;
+    if (live.status !== "error") {
+      pushEvent(live, { type: "session.error", message, code: errorCode }, {
+        kind: "error",
+        summary: message,
+        raw: {},
+      });
+    }
+    const again = sessions.read(sessionId) ?? live;
+    pushEvent(again, { type: "session.finished", exitCode: code }, {
+      kind: "result",
+      summary: "进程退出",
+      raw: { exitCode: code },
+    });
+  }
+
   function onCliLine(sessionId: string, line: string): void {
     const session = sessions.read(sessionId);
     const interpreted = interpretCliLine(line);
     if (!session || !interpreted) return;
-    logs.append(
-      session.id,
-      stamp({ kind: interpreted.logKind, summary: interpreted.summary, raw: interpreted.raw }),
+    const produced = interpreted.effects.some(
+      (effect) => effect.type === "delta" || effect.type === "tool-started" || effect.type === "tool-finished",
     );
+    if (produced && current?.sessionId === sessionId) current.sawOutput = true;
+    logs.append(session.id, stamp({ kind: interpreted.logKind, summary: interpreted.summary, raw: interpreted.raw }));
     for (const effect of interpreted.effects) {
       if (effect.type === "init") {
         if (effect.cliSessionId) session.cliSessionId = effect.cliSessionId;
@@ -339,21 +444,58 @@ export function createApp(options: AppOptions = {}): RunningApp {
           pushEvent(session, { type: "file.changed", path: effect.file.path, op: effect.file.op });
         }
       } else if (effect.type === "turn-finished" && !effect.ok) {
-        pushEvent(session, { type: "session.error", message: "运行失败", code: "result" });
+        if (current?.sessionId === session.id && !current.sawOutput) {
+          current.failureText += `\n${JSON.stringify(interpreted.raw)}`;
+        } else {
+          pushEvent(session, { type: "session.error", message: "运行失败", code: "result" });
+        }
       }
     }
   }
 
-  function onClose(sessionId: string, code: number): void {
-    const failed = current?.sessionId === sessionId && current.startedFailed;
-    if (current?.sessionId === sessionId) current = null;
-    const session = sessions.read(sessionId);
-    if (!session) return;
-    if (!failed && code !== 0 && session.status !== "error") {
-      pushEvent(session, { type: "session.error", message: "运行失败", code: "exit" });
+  function settle(
+    attemptId: number,
+    sessionId: string,
+    text: string,
+    resumeId: string | undefined,
+    keys: PoolKey[],
+    offset: number,
+    code: number,
+  ): void {
+    const attempt = current;
+    if (!attempt || attempt.id !== attemptId) return;
+    const rotatable =
+      !attempt.stopped &&
+      !attempt.spawnFailed &&
+      !attempt.sawOutput &&
+      code !== 0 &&
+      isAuthFailure(attempt.failureText) &&
+      offset + 1 < keys.length;
+    if (rotatable) {
+      const next = keys[offset + 1];
+      logs.append(sessionId, stamp({
+        kind: "system",
+        summary: "已切换密钥",
+        raw: next ? { from: hintOf(keys[offset].secret), to: hintOf(next.secret) } : {},
+      }));
+      const live = sessions.read(sessionId);
+      if (!live) {
+        current = null;
+        return;
+      }
+      beginRun(live, text, resumeId, keys, offset + 1);
+      return;
     }
-    const live = sessions.read(sessionId) ?? session;
-    pushEvent(live, { type: "session.finished", exitCode: code }, {
+    if (code === 0) pool.preferId(attempt.keyId);
+    current = null;
+    const live = sessions.read(sessionId);
+    if (!live) return;
+    if (!attempt.spawnFailed && code !== 0 && live.status !== "error") {
+      const auth = !attempt.stopped && !attempt.sawOutput && isAuthFailure(attempt.failureText);
+      pushEvent(live, { type: "session.error", message: auth ? "密钥不可用" : "运行失败", code: "exit" });
+    }
+    const again = sessions.read(sessionId) ?? live;
+    pushEvent(again, { type: "session.finished", exitCode: code }, {
       kind: "result",
       summary: "进程退出",
       raw: { exitCode: code },
@@ -365,6 +507,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     spawns,
     async close() {
       if (current) {
+        current.stopped = true;
         current.child.kill("SIGTERM");
         current = null;
       }

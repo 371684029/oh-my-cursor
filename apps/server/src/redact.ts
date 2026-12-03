@@ -1,11 +1,23 @@
-const DROPPED_KEYS = new Set(["apiKey", "api_key", "CURSOR_API_KEY", "authorization"]);
+const DROPPED_KEYS = new Set([
+  "apiKey",
+  "api_key",
+  "CURSOR_API_KEY",
+  "CURSOR_API_KEYS",
+  "authorization",
+  "token",
+]);
 
-export function redact<T>(value: T, secret: string | undefined): T {
-  const usable = secret && secret.length >= 8 ? secret : undefined;
+export function redact<T>(value: T, secret?: string | readonly string[]): T {
+  const usable = (Array.isArray(secret) ? secret : secret ? [secret] : [])
+    .filter((item): item is string => typeof item === "string" && item.length >= 8)
+    .sort((a, b) => b.length - a.length);
   const walk = (current: unknown): unknown => {
     if (typeof current === "string") {
-      if (!usable || !current.includes(usable)) return current;
-      return current.split(usable).join("[redacted]");
+      let next = current;
+      for (const item of usable) {
+        if (next.includes(item)) next = next.split(item).join("[redacted]");
+      }
+      return next;
     }
     if (Array.isArray(current)) return current.map(walk);
     if (current && typeof current === "object") {

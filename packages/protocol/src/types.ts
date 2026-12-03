@@ -35,10 +35,17 @@ export interface SessionResponse extends SessionSummary {
 export interface HealthResponse {
   ok: boolean;
   keyConfigured: boolean;
+  keyCount: number;
   cliAvailable: boolean;
   workspaceValid: boolean;
   busy: boolean;
   message: string;
+}
+
+export interface KeyHint {
+  id: string;
+  hint: string;
+  source: "env" | "local";
 }
 
 export interface ConfigResponse {
@@ -46,6 +53,7 @@ export interface ConfigResponse {
   cursorBin: string;
   model: string;
   approval: "force";
+  keys: KeyHint[];
 }
 
 export type LogKind = "system" | "assistant" | "tool" | "result" | "error";
@@ -98,4 +106,13 @@ export const configBodySchema = z.object({
   workspaceRoot: z.string().max(4096),
   cursorBin: z.string().max(500).optional().default(""),
   model: z.string().max(100).optional().default(""),
+});
+
+export const keyBodySchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .min(20)
+    .max(500)
+    .regex(/^\S+$/),
 });

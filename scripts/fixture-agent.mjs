@@ -18,6 +18,17 @@ if (mode === "hold") {
     message: { role: "assistant", content: [{ type: "text", text: `泄露 ${secret}` }] },
   });
   emit({ type: "result", subtype: "success", result: "done" });
+} else if (mode === "rotate" && secret.includes("bad")) {
+  process.stderr.write("Error: unauthenticated API key\n");
+  process.exit(1);
+} else if (mode === "partial") {
+  emit({
+    type: "assistant",
+    timestamp_ms: 1,
+    message: { role: "assistant", content: [{ type: "text", text: "已经开始" }] },
+  });
+  process.stderr.write("Error: unauthenticated API key\n");
+  process.exit(1);
 } else {
   emit({ type: "system", subtype: "init", session_id: "cli-fixture", model: "fixture" });
   emit({

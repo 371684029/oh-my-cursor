@@ -26,4 +26,32 @@ describe("blocksToView", () => {
     expect(view[1]?.files).toEqual([{ path: "README.md", op: "modify" }]);
     expect(view[2]?.text).toBe("运行失败");
   });
+
+  it("finishes the latest tool card when a later turn reuses the call id", () => {
+    const blocks: Block[] = [
+      { kind: "user", text: "第一句" },
+      { kind: "event", event: { type: "assistant.delta", text: "先看" } },
+      {
+        kind: "event",
+        event: { type: "tool.started", toolCallId: "read-1", name: "读取文件", args: { path: "README.md" } },
+      },
+      {
+        kind: "event",
+        event: { type: "tool.finished", toolCallId: "read-1", result: { ok: true } },
+      },
+      { kind: "user", text: "第二句" },
+      { kind: "event", event: { type: "assistant.delta", text: "再看" } },
+      {
+        kind: "event",
+        event: { type: "tool.started", toolCallId: "read-1", name: "读取文件", args: { path: "README.md" } },
+      },
+      {
+        kind: "event",
+        event: { type: "tool.finished", toolCallId: "read-1", result: { ok: true } },
+      },
+    ];
+    const view = blocksToView(blocks);
+    const assistants = view.filter((item) => item.role === "assistant");
+    expect(assistants.map((item) => item.tools[0]?.status)).toEqual(["done", "done"]);
+  });
 });

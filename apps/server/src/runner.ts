@@ -8,6 +8,8 @@ export interface SpawnRecord {
   args: string[];
   cwd?: string;
   envHasKey: boolean;
+  keyHint: string;
+  envHasPool: boolean;
 }
 
 export function resolveCommand(cursorBin: string): { cmd: string; prefix: string[] } {
@@ -18,9 +20,10 @@ export function resolveCommand(cursorBin: string): { cmd: string; prefix: string
   return { cmd: parts[0] ?? "agent", prefix: parts.slice(1) };
 }
 
-export function agentArgs(prefix: string[], prompt: string, model: string): string[] {
+export function agentArgs(prefix: string[], prompt: string, model: string, resumeId?: string): string[] {
   const args = [...prefix, "-p", "--force", "--output-format", "stream-json", "--stream-partial-output"];
   if (model.trim()) args.push("--model", model.trim());
+  if (resumeId) args.push("--resume", resumeId);
   args.push(prompt);
   return args;
 }
@@ -29,6 +32,7 @@ export function startProcess(options: {
   cmd: string;
   args: string[];
   cwd: string;
+  env?: NodeJS.ProcessEnv;
   spawnImpl?: SpawnFn;
   onLine: (line: string) => void;
   onStderr: (text: string) => void;
@@ -38,7 +42,7 @@ export function startProcess(options: {
   const spawnImpl = options.spawnImpl ?? spawn;
   const child = spawnImpl(options.cmd, options.args, {
     cwd: options.cwd,
-    env: process.env,
+    env: options.env ?? process.env,
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
   });

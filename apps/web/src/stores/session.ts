@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { blocksToView, type AgentEvent, type Block, type ConfigResponse, type HealthResponse, type SessionResponse } from "@oh-my-cursor/protocol";
-import { ApiError, createSession, getConfig, getHealth, getSession, postMessage, putConfig, stopSession } from "../api";
+import { addKey, ApiError, createSession, getConfig, getHealth, getSession, postMessage, putConfig, removeKey, stopSession } from "../api";
 
 const STORAGE_KEY = "oh-my-cursor-session";
 
@@ -113,7 +113,7 @@ export const useSessionStore = defineStore("session", () => {
       }
       const id = sessionId.value;
       if (!id) return false;
-      title.value = trimmed.replace(/\s+/g, " ").slice(0, 24) || "未命名";
+      if (title.value === "未命名") title.value = trimmed.replace(/\s+/g, " ").slice(0, 24) || "未命名";
       blocks.value = [...blocks.value, { kind: "user", text: trimmed }];
       applyStatus("running");
       await postMessage(id, trimmed);
@@ -137,6 +137,16 @@ export const useSessionStore = defineStore("session", () => {
     await refresh();
   }
 
+  async function saveKey(token: string): Promise<void> {
+    await addKey(token);
+    await refresh();
+  }
+
+  async function deleteKey(id: string): Promise<void> {
+    await removeKey(id);
+    await refresh();
+  }
+
   return {
     blocks,
     view,
@@ -154,5 +164,7 @@ export const useSessionStore = defineStore("session", () => {
     send,
     stop,
     saveConfig,
+    saveKey,
+    deleteKey,
   };
 });

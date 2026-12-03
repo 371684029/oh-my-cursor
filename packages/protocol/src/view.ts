@@ -8,9 +8,12 @@ function resultOk(result: unknown): boolean {
 }
 
 function findTool(items: ViewItem[], toolCallId: string): ViewTool | undefined {
-  for (const item of items) {
-    const tool = item.tools.find((candidate) => candidate.id === toolCallId);
-    if (tool) return tool;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const tools = items[index]?.tools ?? [];
+    for (let toolIndex = tools.length - 1; toolIndex >= 0; toolIndex -= 1) {
+      const tool = tools[toolIndex];
+      if (tool?.id === toolCallId) return tool;
+    }
   }
   return undefined;
 }
