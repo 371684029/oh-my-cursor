@@ -1,6 +1,11 @@
 # oh-my-cursor
 
-Web 端 Cursor 风格 IDE 壳 + Cursor Agent 网关。目标是在浏览器中尽量还原 Cursor 的布局与交互，底层以 Cursor CLI Agent 为执行引擎。
+本机自托管的 **Cursor 风格 Agent 壳**（无内置编辑器）+ loopback Gateway。浏览器里还原 Agent Chat 体验，底层在本机跑 Cursor CLI Agent。
+
+## 技术栈（0.1.0 规划）
+
+- **前端**: Vue 3 + Vite + TypeScript  
+- **后端**: Express + WebSocket（本机 loopback）
 
 ## 状态
 
