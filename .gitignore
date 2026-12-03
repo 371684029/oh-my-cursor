@@ -2,8 +2,11 @@
 oh-my-llm/
 omx-cursor/
 
-# Dependencies / build (future)
+# Dependencies / build
 node_modules/
 dist/
 .env
 .env.*
+*.tsbuildinfo
+coverage/
+.vite/

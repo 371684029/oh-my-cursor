@@ -1,0 +1,15 @@
+{
+  "name": "oh-my-cursor",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @oh-my-cursor/server --filter @oh-my-cursor/web dev",
+    "test": "pnpm --filter @oh-my-cursor/server test",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm --filter @oh-my-cursor/web build"
+  }
+}
