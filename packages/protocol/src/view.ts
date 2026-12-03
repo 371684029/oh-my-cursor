@@ -1,5 +1,13 @@
 import type { Block, ViewItem, ViewTool } from "./types.js";
 
+function toolResultText(result: unknown): string {
+  if (!result || typeof result !== "object" || !("detail" in result)) return "";
+  const detail = (result as { detail?: unknown }).detail;
+  if (detail == null || detail === "") return "";
+  const text = typeof detail === "string" ? detail : JSON.stringify(detail, null, 2);
+  return text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
+}
+
 function resultOk(result: unknown): boolean {
   if (result && typeof result === "object" && "ok" in result) {
     return Boolean((result as { ok?: unknown }).ok);
@@ -72,7 +80,10 @@ export function blocksToView(blocks: Block[]): ViewItem[] {
       }
       case "tool.finished": {
         const tool = findTool(items, event.toolCallId);
-        if (tool) tool.status = resultOk(event.result) ? "done" : "error";
+        if (tool) {
+          tool.status = resultOk(event.result) ? "done" : "error";
+          if (!tool.output) tool.output = toolResultText(event.result);
+        }
         break;
       }
       case "file.changed": {

@@ -14,7 +14,7 @@ describe("blocksToView", () => {
       },
       {
         kind: "event",
-        event: { type: "tool.finished", toolCallId: "c1", result: { ok: true, detail: null } },
+        event: { type: "tool.finished", toolCallId: "c1", result: { ok: true, detail: "第一行" } },
       },
       { kind: "event", event: { type: "file.changed", path: "README.md", op: "modify" } },
       { kind: "event", event: { type: "session.error", message: "运行失败" } },
@@ -22,7 +22,7 @@ describe("blocksToView", () => {
     const view = blocksToView(blocks);
     expect(view.map((item) => item.role)).toEqual(["user", "assistant", "error"]);
     expect(view[1]?.text).toBe("你好");
-    expect(view[1]?.tools[0]).toMatchObject({ name: "读取文件", status: "done" });
+    expect(view[1]?.tools[0]).toMatchObject({ name: "读取文件", status: "done", output: "第一行" });
     expect(view[1]?.files).toEqual([{ path: "README.md", op: "modify", added: 0, removed: 0, lines: [] }]);
     expect(view[2]?.text).toBe("运行失败");
   });

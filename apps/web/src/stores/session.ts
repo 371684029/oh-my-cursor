@@ -2,7 +2,7 @@ import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import {
   blocksToView,
-  contextPercent,
+  formatContextShare,
   formatUsageBrief,
   type AgentEvent,
   type AttachmentMeta,
@@ -325,15 +325,16 @@ export const useSessionStore = defineStore("session", () => {
     URL.revokeObjectURL(url);
   }
 
-  const usageLine = computed(() => (usageTotals.value ? `累计 ${formatUsageBrief(usageTotals.value)}` : ""));
+  const usageLine = computed(() => {
+    const parts: string[] = [];
+    if (usageTotals.value) parts.push(`累计 ${formatUsageBrief(usageTotals.value)}`);
+    const share = formatContextShare(config.value?.model ?? "", lastUsage.value?.inputTokens ?? 0);
+    if (share) parts.push(`约占 ${share}（近似）`);
+    return parts.join(" · ");
+  });
   const othersRunning = computed(
     () => sessions.value.filter((item) => item.status === "running" && item.id !== sessionId.value).length,
   );
-  const contextLine = computed(() => {
-    const tokens = lastUsage.value?.inputTokens ?? 0;
-    const percent = contextPercent(config.value?.model ?? "", tokens);
-    return percent === null ? "" : `上一轮约占窗口 ${percent}%（近似）`;
-  });
 
   return {
     blocks,
@@ -351,7 +352,6 @@ export const useSessionStore = defineStore("session", () => {
     usageTotals,
     usageLine,
     othersRunning,
-    contextLine,
     busy,
     connection,
     refresh,

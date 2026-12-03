@@ -279,6 +279,7 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
             <div class="tool-title">{{ toolOpen(tool.id, tool.status) ? "▾" : "▸" }} {{ toolTitle(tool.status) }}</div>
             <div class="tool-sub">{{ toolSubtitle(tool) }}</div>
             <pre v-if="toolOpen(tool.id, tool.status)" class="tool-body">{{ JSON.stringify(tool.args, null, 2) }}</pre>
+            <pre v-if="toolOpen(tool.id, tool.status) && tool.output" class="tool-body">{{ tool.output }}</pre>
           </button>
         </template>
         <p v-if="item.usageTurn" class="usage">本轮 {{ formatUsageBrief(item.usageTurn) }}</p>
@@ -311,7 +312,6 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
     </div>
     <div class="dock">
       <p v-if="store.usageLine" class="usage dock-usage">{{ store.usageLine }}</p>
-      <p v-if="store.contextLine" class="usage dock-usage">{{ store.contextLine }}</p>
       <p v-if="store.othersRunning" class="usage dock-usage">另有 {{ store.othersRunning }} 个会话正在改这个仓库</p>
       <button v-if="canBuild" type="button" class="ghost build" @click="buildPlan()">按此执行</button>
       <form class="composer" @submit.prevent="submit">
