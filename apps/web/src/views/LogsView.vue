@@ -154,9 +154,13 @@ watch([selectedId, kind], () => void load());
   text-align: left;
 }
 
-.run.active,
 .run:hover {
-  background: var(--bg-hover);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.run.active {
+  background: rgba(62, 200, 255, 0.14);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .run-status,
@@ -174,7 +178,8 @@ watch([selectedId, kind], () => void load());
 }
 
 .filters .ghost.active {
-  background: var(--bg-hover);
+  background: rgba(62, 200, 255, 0.16);
+  color: var(--accent-strong);
 }
 
 .entries {

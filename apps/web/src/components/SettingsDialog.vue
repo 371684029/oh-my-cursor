@@ -119,9 +119,10 @@ async function remove(id: string): Promise<void> {
   width: min(480px, 100%);
   max-height: min(640px, calc(100vh - 48px));
   overflow: auto;
-  background: var(--bg-sidebar);
+  background: #0d1524;
   border: 1px solid var(--bg-divider);
-  border-radius: 16px;
+  border-radius: 18px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(62, 200, 255, 0.08);
   padding: 22px 22px 18px;
   display: flex;
   flex-direction: column;
