@@ -714,6 +714,20 @@ describe("gateway", () => {
     const missing = await fetch(`http://127.0.0.1:${port}/api/sessions/${other.id}`);
     expect(missing.status).toBe(404);
   });
+
+  it("serves the built page without hiding the api", async () => {
+    const webRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omc-web-"));
+    fs.writeFileSync(path.join(webRoot, "index.html"), "<title>oh-my-cursor</title>");
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "omc-home-"));
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), "omc-repo-"));
+    running = createApp({ home, webRoot });
+    const port = await listen(running);
+    const page = await fetch(`http://127.0.0.1:${port}/`);
+    expect(await page.text()).toContain("oh-my-cursor");
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`);
+    expect(health.headers.get("content-type")).toContain("application/json");
+    fs.rmSync(webRoot, { recursive: true, force: true });
+  });
 });
 
 async function waitFor(predicate: () => Promise<boolean>): Promise<void> {

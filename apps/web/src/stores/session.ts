@@ -2,6 +2,7 @@ import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import {
   blocksToView,
+  contextPercent,
   formatUsageBrief,
   type AgentEvent,
   type AttachmentMeta,
@@ -45,6 +46,7 @@ export const useSessionStore = defineStore("session", () => {
   const sessions = ref<SessionSummary[]>([]);
   const wsNotice = ref("");
   const usageTotals = ref<TokenUsage | null>(null);
+  const lastUsage = ref<TokenUsage | null>(null);
   let socket: WebSocket | null = null;
   let reconnectTimer = 0;
   let reconnectDelay = 1000;
@@ -72,6 +74,7 @@ export const useSessionStore = defineStore("session", () => {
     const usageBlock = [...nextBlocks].reverse().find((block) => block.kind === "event" && block.event.type === "usage.reported");
     if (usageBlock && usageBlock.kind === "event" && usageBlock.event.type === "usage.reported") {
       usageTotals.value = usageBlock.event.totals;
+      lastUsage.value = usageBlock.event.turn;
     }
   }
 
@@ -85,6 +88,7 @@ export const useSessionStore = defineStore("session", () => {
         .then((session) => {
           applyBlocks(session.blocks);
           usageTotals.value = session.usageTotals ?? null;
+          lastUsage.value = session.lastUsage ?? null;
           connect(id);
         })
         .catch(() => connect(id));
@@ -122,7 +126,10 @@ export const useSessionStore = defineStore("session", () => {
       }
       if (frame.type !== "event" || !frame.event) return;
       blocks.value = [...blocks.value, { kind: "event", event: frame.event }];
-      if (frame.event.type === "usage.reported") usageTotals.value = frame.event.totals;
+      if (frame.event.type === "usage.reported") {
+        usageTotals.value = frame.event.totals;
+        lastUsage.value = frame.event.turn;
+      }
       if (frame.event.type === "session.error") applyStatus("error");
       if (frame.event.type === "session.finished") {
         applyStatus(status.value === "error" || frame.event.exitCode !== 0 ? "error" : "done");
@@ -156,6 +163,7 @@ export const useSessionStore = defineStore("session", () => {
       applyBlocks(session.blocks);
       title.value = session.title || "未命名";
       usageTotals.value = session.usageTotals ?? null;
+      lastUsage.value = session.lastUsage ?? null;
       applyStatus(session.status);
       if (session.status === "running") connect(session.id);
     } catch {
@@ -171,6 +179,7 @@ export const useSessionStore = defineStore("session", () => {
     mode.value = "agent";
     title.value = "未命名";
     usageTotals.value = null;
+    lastUsage.value = null;
     wsNotice.value = "";
     applyStatus("idle");
     remember(null);
@@ -206,6 +215,7 @@ export const useSessionStore = defineStore("session", () => {
     applyBlocks(session.blocks);
     title.value = session.title || "未命名";
     usageTotals.value = session.usageTotals ?? null;
+    lastUsage.value = session.lastUsage ?? null;
     applyStatus(session.status);
     remember(session.id);
     if (session.status === "running") connect(session.id);
@@ -319,6 +329,11 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   const usageLine = computed(() => (usageTotals.value ? `累计 ${formatUsageBrief(usageTotals.value)}` : ""));
+  const contextLine = computed(() => {
+    const tokens = lastUsage.value?.inputTokens ?? 0;
+    const percent = contextPercent(config.value?.model ?? "", tokens);
+    return percent === null ? "" : `上一轮约占窗口 ${percent}%（近似）`;
+  });
 
   return {
     blocks,
@@ -335,6 +350,7 @@ export const useSessionStore = defineStore("session", () => {
     wsNotice,
     usageTotals,
     usageLine,
+    contextLine,
     busy,
     connection,
     refresh,

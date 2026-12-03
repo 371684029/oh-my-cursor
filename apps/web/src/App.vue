@@ -20,11 +20,22 @@ onMounted(() => {
   void store.refresh();
   void store.restore();
   timer = window.setInterval(() => void store.refresh(), 4000);
+  window.addEventListener("keydown", onSearchKey);
 });
 
 onUnmounted(() => {
   window.clearInterval(timer);
+  window.removeEventListener("keydown", onSearchKey);
 });
+
+function onSearchKey(event: KeyboardEvent): void {
+  if (event.key !== "k" || !(event.metaKey || event.ctrlKey)) return;
+  event.preventDefault();
+  drawer.value = true;
+  window.setTimeout(() => {
+    document.querySelector<HTMLInputElement>("[data-testid=session-search]")?.focus();
+  }, 0);
+}
 </script>
 
 <template>

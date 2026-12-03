@@ -311,6 +311,7 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
     </div>
     <div class="dock">
       <p v-if="store.usageLine" class="usage dock-usage">{{ store.usageLine }}</p>
+      <p v-if="store.contextLine" class="usage dock-usage">{{ store.contextLine }}</p>
       <button v-if="canBuild" type="button" class="ghost build" @click="buildPlan()">按此执行</button>
       <form class="composer" @submit.prevent="submit">
         <label class="model-row">

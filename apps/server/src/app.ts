@@ -50,6 +50,7 @@ interface Attempt {
 export interface AppOptions {
   home?: string;
   spawnImpl?: SpawnFn;
+  webRoot?: string;
 }
 
 export interface RunningApp {
@@ -427,6 +428,15 @@ export function createApp(options: AppOptions = {}): RunningApp {
   app.use("/api", (_req, res) => {
     sendJson(res, 404, { message: "找不到接口" });
   });
+
+  const webRoot = options.webRoot;
+  const indexHtml = webRoot ? path.join(webRoot, "index.html") : "";
+  if (webRoot && fs.existsSync(indexHtml)) {
+    app.use(express.static(webRoot));
+    app.get(/^(?!\/api|\/ws).*/, (_req, res) => {
+      res.sendFile(indexHtml);
+    });
+  }
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     console.error(error);

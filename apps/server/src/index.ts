@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createApp } from "./app.js";
 
-const { server, close } = createApp();
+const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
+const { server, close } = createApp({ webRoot: fs.existsSync(webRoot) ? webRoot : undefined });
 const port = 8787;
 const host = "127.0.0.1";
 

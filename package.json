@@ -1,7 +1,7 @@
 {
   "name": "oh-my-cursor",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "packageManager": "pnpm@10.33.4",
   "engines": {
     "node": ">=20"
@@ -13,6 +13,7 @@
     "dev": "pnpm --parallel --filter @oh-my-cursor/server --filter @oh-my-cursor/web dev",
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
-    "build": "pnpm --filter @oh-my-cursor/web build"
+    "build": "pnpm --filter @oh-my-cursor/web build",
+    "start": "pnpm --filter @oh-my-cursor/server start"
   }
 }
