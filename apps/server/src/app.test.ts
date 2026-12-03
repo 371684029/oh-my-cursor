@@ -8,7 +8,7 @@ import type { ChildProcess } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { blocksToView, type SessionResponse } from "@oh-my-cursor/protocol";
+import { blocksToView, type HealthResponse, type SessionResponse } from "@oh-my-cursor/protocol";
 import { createApp, type RunningApp } from "./app.js";
 
 const fixture = fileURLToPath(new URL("../../../scripts/fixture-agent.mjs", import.meta.url));
@@ -636,6 +636,83 @@ describe("gateway", () => {
     expect(running?.spawns[0]?.args).toContain("--force");
     expect(running?.spawns[0]?.args).not.toContain("--mode");
     expect(running?.spawns[0]?.args.at(-1)).toContain("/goal 把登录改成中文");
+  });
+
+  it("runs debug with /debug and records usage from the result", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    delete process.env.CURSOR_API_KEYS;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "ok";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const posted = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "测试 401", mode: "debug" }),
+    });
+    expect(posted.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+    expect(running?.spawns[0]?.args).toContain("--force");
+    expect(running?.spawns[0]?.args).not.toContain("--mode");
+    expect(running?.spawns[0]?.args.at(-1)).toContain("/debug 测试 401");
+    const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    expect(session.usageTotals?.inputTokens).toBe(120);
+    expect(session.blocks.some((block) => block.kind === "event" && block.event.type === "usage.reported")).toBe(true);
+  });
+
+  it("deletes a session but refuses while it is running", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "hold";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "挂着", mode: "agent" }),
+    });
+    await waitFor(async () => {
+      const health = (await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json())) as HealthResponse;
+      return health.busy;
+    });
+    const denied = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`, { method: "DELETE" });
+    expect(denied.status).toBe(409);
+    process.env.FIXTURE_MODE = "ok";
+    await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/stop`, { method: "POST" });
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status !== "running";
+    });
+    const other = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const removed = await fetch(`http://127.0.0.1:${port}/api/sessions/${other.id}`, { method: "DELETE" });
+    expect(removed.status).toBe(200);
+    const missing = await fetch(`http://127.0.0.1:${port}/api/sessions/${other.id}`);
+    expect(missing.status).toBe(404);
   });
 });
 

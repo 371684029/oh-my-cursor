@@ -1,7 +1,34 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
-import { blocksToView, type AgentEvent, type AttachmentMeta, type Block, type ChatMode, type ConfigResponse, type HealthResponse, type SessionResponse, type SessionSummary } from "@oh-my-cursor/protocol";
-import { addKey, ApiError, createSession, deleteAttachment, getConfig, getHealth, getSession, listSessions, postMessage, putConfig, removeKey, stopSession, uploadAttachment } from "../api";
+import {
+  blocksToView,
+  formatUsageBrief,
+  type AgentEvent,
+  type AttachmentMeta,
+  type Block,
+  type ChatMode,
+  type ConfigResponse,
+  type HealthResponse,
+  type SessionResponse,
+  type SessionSummary,
+  type TokenUsage,
+} from "@oh-my-cursor/protocol";
+import {
+  addKey,
+  ApiError,
+  createSession,
+  deleteAttachment,
+  deleteSession,
+  getConfig,
+  getHealth,
+  getSession,
+  listSessions,
+  postMessage,
+  putConfig,
+  removeKey,
+  stopSession,
+  uploadAttachment,
+} from "../api";
 
 const STORAGE_KEY = "oh-my-cursor-session";
 
@@ -16,7 +43,11 @@ export const useSessionStore = defineStore("session", () => {
   const mode = ref<ChatMode>("agent");
   const pending = ref<AttachmentMeta[]>([]);
   const sessions = ref<SessionSummary[]>([]);
+  const wsNotice = ref("");
+  const usageTotals = ref<TokenUsage | null>(null);
   let socket: WebSocket | null = null;
+  let reconnectTimer = 0;
+  let reconnectDelay = 1000;
 
   const view = computed(() => blocksToView(blocks.value));
   const busy = computed(() => status.value === "running");
@@ -36,11 +67,45 @@ export const useSessionStore = defineStore("session", () => {
     status.value = next;
   }
 
+  function applyBlocks(nextBlocks: Block[]): void {
+    blocks.value = nextBlocks;
+    const usageBlock = [...nextBlocks].reverse().find((block) => block.kind === "event" && block.event.type === "usage.reported");
+    if (usageBlock && usageBlock.kind === "event" && usageBlock.event.type === "usage.reported") {
+      usageTotals.value = usageBlock.event.totals;
+    }
+  }
+
+  function scheduleReconnect(id: string): void {
+    window.clearTimeout(reconnectTimer);
+    if (sessionId.value !== id) return;
+    wsNotice.value = "连接已断开，正在重连…";
+    reconnectTimer = window.setTimeout(() => {
+      reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+      void getSession(id)
+        .then((session) => {
+          applyBlocks(session.blocks);
+          usageTotals.value = session.usageTotals ?? null;
+          connect(id);
+        })
+        .catch(() => connect(id));
+    }, reconnectDelay);
+  }
+
   function connect(id: string): void {
+    window.clearTimeout(reconnectTimer);
     socket?.close();
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     const next = new WebSocket(`${protocol}://${location.host}/ws?sessionId=${encodeURIComponent(id)}`);
     socket = next;
+    next.onopen = () => {
+      reconnectDelay = 1000;
+      wsNotice.value = "";
+    };
+    next.onclose = () => {
+      if (socket !== next) return;
+      if (sessionId.value !== id || status.value !== "running") return;
+      scheduleReconnect(id);
+    };
     next.onmessage = (message) => {
       if (socket !== next) return;
       const frame = JSON.parse(String(message.data)) as {
@@ -49,17 +114,19 @@ export const useSessionStore = defineStore("session", () => {
         event?: AgentEvent;
       };
       if (frame.type === "replay" && frame.blocks) {
-        blocks.value = frame.blocks;
+        applyBlocks(frame.blocks);
         const errored = frame.blocks.some((block) => block.kind === "event" && block.event.type === "session.error");
         const finished = frame.blocks.some((block) => block.kind === "event" && block.event.type === "session.finished");
-        applyStatus(finished ? (errored ? "error" : "done") : "running");
+        applyStatus(finished ? (errored ? "error" : "done") : status.value);
         return;
       }
       if (frame.type !== "event" || !frame.event) return;
       blocks.value = [...blocks.value, { kind: "event", event: frame.event }];
+      if (frame.event.type === "usage.reported") usageTotals.value = frame.event.totals;
       if (frame.event.type === "session.error") applyStatus("error");
       if (frame.event.type === "session.finished") {
         applyStatus(status.value === "error" || frame.event.exitCode !== 0 ? "error" : "done");
+        void loadSessions();
       }
     };
   }
@@ -86,8 +153,9 @@ export const useSessionStore = defineStore("session", () => {
     if (!sessionId.value) return;
     try {
       const session = await getSession(sessionId.value);
-      blocks.value = session.blocks;
+      applyBlocks(session.blocks);
       title.value = session.title || "未命名";
+      usageTotals.value = session.usageTotals ?? null;
       applyStatus(session.status);
       if (session.status === "running") connect(session.id);
     } catch {
@@ -102,6 +170,8 @@ export const useSessionStore = defineStore("session", () => {
     pending.value = [];
     mode.value = "agent";
     title.value = "未命名";
+    usageTotals.value = null;
+    wsNotice.value = "";
     applyStatus("idle");
     remember(null);
   }
@@ -125,16 +195,27 @@ export const useSessionStore = defineStore("session", () => {
     void loadSessions();
   }
 
-  async function openSession(id: string): Promise<void> {
+  async function openSession(id: string): Promise<string | null> {
+    if (health.value?.busy && health.value.runningSessionId && health.value.runningSessionId !== id) {
+      return "当前有任务在运行";
+    }
     const session = await getSession(id);
     socket?.close();
     socket = null;
-    blocks.value = session.blocks;
     pending.value = [];
+    applyBlocks(session.blocks);
     title.value = session.title || "未命名";
+    usageTotals.value = session.usageTotals ?? null;
     applyStatus(session.status);
     remember(session.id);
     if (session.status === "running") connect(session.id);
+    return null;
+  }
+
+  async function removeSession(id: string): Promise<void> {
+    await deleteSession(id);
+    if (sessionId.value === id) clearLocal();
+    await loadSessions();
   }
 
   async function attach(file: File): Promise<void> {
@@ -164,7 +245,7 @@ export const useSessionStore = defineStore("session", () => {
       const id = await ensureSession();
       if (!id) return false;
       const shown = trimmed || (nextMode === "review" ? "代码审查" : attached[0]?.name || "未命名");
-      if (title.value === "未命名") title.value = shown.replace(/\s+/g, " ").slice(0, 24) || "未命名";
+      if (title.value === "未命名") title.value = shown.replace(/\s+/g, " ").slice(0, 40) || "未命名";
       blocks.value = [...blocks.value, { kind: "user", text: shown, mode: nextMode, attachments: attached }];
       pending.value = [];
       if (forcedMode) mode.value = forcedMode;
@@ -201,6 +282,44 @@ export const useSessionStore = defineStore("session", () => {
     await refresh();
   }
 
+  async function saveModel(model: string): Promise<void> {
+    const current = config.value;
+    if (!current) return;
+    await saveConfig({
+      workspaceRoot: current.workspaceRoot,
+      cursorBin: current.cursorBin,
+      model: model.trim(),
+    });
+  }
+
+  function transcriptText(): string {
+    return view.value
+      .map((item) => {
+        const role = item.role === "user" ? "用户" : item.role === "assistant" ? "助手" : "错误";
+        const body = item.text || item.files.map((file) => `${file.op} ${file.path}`).join("\n");
+        return `【${role}】\n${body}`;
+      })
+      .join("\n\n");
+  }
+
+  async function copyTranscript(): Promise<void> {
+    await navigator.clipboard.writeText(transcriptText());
+  }
+
+  async function exportSessionJson(): Promise<void> {
+    if (!sessionId.value) return;
+    const session = await getSession(sessionId.value);
+    const blob = new Blob([JSON.stringify(session, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `oh-my-cursor-${session.id}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const usageLine = computed(() => (usageTotals.value ? `累计 ${formatUsageBrief(usageTotals.value)}` : ""));
+
   return {
     blocks,
     view,
@@ -213,12 +332,16 @@ export const useSessionStore = defineStore("session", () => {
     mode,
     pending,
     sessions,
+    wsNotice,
+    usageTotals,
+    usageLine,
     busy,
     connection,
     refresh,
     restore,
     newChat,
     openSession,
+    removeSession,
     attach,
     detach,
     send,
@@ -226,5 +349,8 @@ export const useSessionStore = defineStore("session", () => {
     saveConfig,
     saveKey,
     deleteKey,
+    saveModel,
+    copyTranscript,
+    exportSessionJson,
   };
 });

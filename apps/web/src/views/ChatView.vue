@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { ImagePlus, Paperclip, Send, Square, X } from "lucide-vue-next";
-import type { ChatMode, ViewFile, ViewTool } from "@oh-my-cursor/protocol";
+import { DIFF_DISPLAY_LINES, formatUsageBrief, type ChatMode, type ViewFile, type ViewTool } from "@oh-my-cursor/protocol";
 import { ApiError, listFiles } from "../api";
 import SettingsDialog from "../components/SettingsDialog.vue";
 import { renderMarkdown } from "../markdown";
@@ -14,6 +14,29 @@ const mentions = ref<string[]>([]);
 const scroller = ref<HTMLElement | null>(null);
 const imageInput = ref<HTMLInputElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
+const modelDraft = ref("");
+const expandedTools = ref<Set<string>>(new Set());
+const diffVisible = ref<Record<string, number>>({});
+
+watch(
+  () => store.config?.model,
+  (value) => {
+    modelDraft.value = value ?? "";
+  },
+  { immediate: true },
+);
+
+watch(
+  () => store.view,
+  (items) => {
+    for (const item of items) {
+      for (const tool of item.tools) {
+        if (tool.status === "running") expandedTools.value.add(tool.id);
+      }
+    }
+  },
+  { deep: true },
+);
 const modes: Array<{ id: ChatMode; label: string }> = [
   { id: "agent", label: "智能体" },
   { id: "plan", label: "计划" },
@@ -75,7 +98,47 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
     void submit();
+    return;
   }
+  if (event.key === "Escape" && store.busy) {
+    event.preventDefault();
+    void store.stop();
+  }
+}
+
+function toggleTool(id: string): void {
+  const next = new Set(expandedTools.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expandedTools.value = next;
+}
+
+function toolOpen(id: string, status: ViewTool["status"]): boolean {
+  return expandedTools.value.has(id) || status === "running";
+}
+
+function diffKey(file: ViewFile, index: number): string {
+  return `${file.path}-${index}`;
+}
+
+function visibleDiffLines(file: ViewFile, index: number) {
+  const limit = diffVisible.value[diffKey(file, index)] ?? DIFF_DISPLAY_LINES;
+  return file.lines.slice(0, limit);
+}
+
+function diffHasMore(file: ViewFile, index: number): boolean {
+  const limit = diffVisible.value[diffKey(file, index)] ?? DIFF_DISPLAY_LINES;
+  return file.lines.length > limit;
+}
+
+function expandDiff(file: ViewFile, index: number): void {
+  const key = diffKey(file, index);
+  const current = diffVisible.value[key] ?? DIFF_DISPLAY_LINES;
+  diffVisible.value = { ...diffVisible.value, [key]: current + DIFF_DISPLAY_LINES };
+}
+
+async function saveModel(): Promise<void> {
+  await store.saveModel(modelDraft.value);
 }
 
 function mentionQuery(text: string): string | null {
@@ -199,6 +262,7 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
 <template>
   <section class="chat">
     <div ref="scroller" class="transcript" aria-live="polite">
+      <p v-if="store.wsNotice" class="ws">{{ store.wsNotice }}</p>
       <p v-if="store.view.length === 0" class="empty">在下方输入，开始对话</p>
       <article v-for="item in store.view" :key="item.id" class="item" :class="item.role">
         <div v-if="item.role === 'assistant' && item.text" class="markdown" v-html="renderMarkdown(item.text)" />
@@ -210,10 +274,14 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
           </template>
         </div>
         <p v-if="item.role !== 'assistant' && item.text" class="plain">{{ item.text }}</p>
-        <div v-for="tool in item.tools" :key="tool.id" class="tool">
-          <div class="tool-title">{{ toolTitle(tool.status) }}</div>
-          <div class="tool-sub">{{ toolSubtitle(tool) }}</div>
-        </div>
+        <template v-for="tool in item.tools" :key="tool.id">
+          <button type="button" class="tool" @click="toggleTool(tool.id)">
+            <div class="tool-title">{{ toolOpen(tool.id, tool.status) ? "▾" : "▸" }} {{ toolTitle(tool.status) }}</div>
+            <div class="tool-sub">{{ toolSubtitle(tool) }}</div>
+            <pre v-if="toolOpen(tool.id, tool.status)" class="tool-body">{{ JSON.stringify(tool.args, null, 2) }}</pre>
+          </button>
+        </template>
+        <p v-if="item.usageTurn" class="usage">本轮 {{ formatUsageBrief(item.usageTurn) }}</p>
         <div v-for="(file, index) in item.files" :key="`${file.op}-${file.path}-${index}`" class="diff" :class="file.op">
           <div class="diff-head">
             <span class="pill" :class="file.op">{{ fileLabel(file.op) }}</span>
@@ -224,17 +292,31 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
             </span>
           </div>
           <div v-if="file.lines.length" class="diff-body">
-            <div v-for="(line, lineIndex) in file.lines" :key="lineIndex" class="diff-line" :class="line.kind">
+            <div
+              v-for="(line, lineIndex) in visibleDiffLines(file, index)"
+              :key="lineIndex"
+              class="diff-line"
+              :class="line.kind"
+            >
               <span class="mark">{{ lineMark(line.kind) }}</span>
               <span class="code">{{ line.text || " " }}</span>
             </div>
           </div>
+          <p v-if="file.truncated" class="diff-note">仅显示前 {{ DIFF_DISPLAY_LINES }} 行（文件过长）</p>
+          <button v-else-if="diffHasMore(file, index)" type="button" class="ghost diff-more" @click="expandDiff(file, index)">
+            展开更多
+          </button>
         </div>
       </article>
     </div>
     <div class="dock">
+      <p v-if="store.usageLine" class="usage dock-usage">{{ store.usageLine }}</p>
       <button v-if="canBuild" type="button" class="ghost build" @click="buildPlan()">按此执行</button>
       <form class="composer" @submit.prevent="submit">
+        <label class="model-row">
+          模型
+          <input v-model="modelDraft" class="model" placeholder="默认" @blur="saveModel" />
+        </label>
         <div class="mode-row" role="tablist" aria-label="对话模式">
           <button
             v-for="item in modes"
@@ -461,8 +543,57 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
 
 .tool {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--bg-divider);
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+}
+
+.tool-body {
+  margin: 0;
+  font-size: 12px;
+  overflow: auto;
+  max-height: 160px;
+  color: var(--text-secondary);
+}
+
+.usage,
+.ws,
+.diff-note {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.dock-usage {
+  width: min(760px, 100%);
+  margin: 0 auto 6px;
+}
+
+.model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.model {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--bg-divider);
+  background: var(--bg-main);
+}
+
+.diff-more {
+  margin-top: 6px;
 }
 
 .tool-title {

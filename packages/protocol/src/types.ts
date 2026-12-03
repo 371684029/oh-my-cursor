@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { DiffLine } from "./diff.js";
+import type { TokenUsage } from "./usage.js";
 
 export type AgentEvent =
   | { type: "session.started"; sessionId: string; cwd: string }
@@ -14,8 +15,10 @@ export type AgentEvent =
       added?: number;
       removed?: number;
       lines?: DiffLine[];
+      truncated?: boolean;
     }
   | { type: "session.error"; message: string; code?: string }
+  | { type: "usage.reported"; turn: TokenUsage; totals: TokenUsage; durationMs?: number }
   | { type: "session.finished"; exitCode: number };
 
 export type ChatMode = "agent" | "plan" | "ask" | "review" | "goal" | "debug";
@@ -48,6 +51,8 @@ export interface SessionResponse extends SessionSummary {
   exitCode?: number;
   cliSessionId?: string;
   model?: string;
+  usageTotals?: TokenUsage;
+  lastUsage?: TokenUsage;
 }
 
 export interface HealthResponse {
@@ -57,6 +62,7 @@ export interface HealthResponse {
   cliAvailable: boolean;
   workspaceValid: boolean;
   busy: boolean;
+  runningSessionId?: string;
   message: string;
 }
 
@@ -109,6 +115,7 @@ export interface ViewFile {
   added: number;
   removed: number;
   lines: DiffLine[];
+  truncated?: boolean;
 }
 
 export interface ViewItem {
@@ -119,6 +126,8 @@ export interface ViewItem {
   files: ViewFile[];
   mode?: ChatMode;
   attachments: AttachmentMeta[];
+  usageTurn?: TokenUsage;
+  usageTotals?: TokenUsage;
 }
 
 export const chatModeSchema = z.enum(["agent", "plan", "ask", "review", "goal", "debug"]);

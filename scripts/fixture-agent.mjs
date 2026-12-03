@@ -135,5 +135,11 @@ if (mode === "hold") {
     type: "assistant",
     message: { role: "assistant", content: [{ type: "text", text: `已收到：${prompt}。` }] },
   });
-  emit({ type: "result", subtype: "success", result: `已收到：${prompt}。` });
+  emit({
+    type: "result",
+    subtype: "success",
+    duration_ms: 1200,
+    result: `已收到：${prompt}。`,
+    usage: { inputTokens: 120, outputTokens: 48, cacheReadTokens: 0, cacheWriteTokens: 0 },
+  });
 }

@@ -9,9 +9,12 @@ export interface FileDiff {
   added: number;
   removed: number;
   lines: DiffLine[];
+  truncated?: boolean;
 }
 
-const MAX_LINES = 200;
+export const DIFF_DISPLAY_LINES = 200;
+export const DIFF_STORE_LINES = 2000;
+const MAX_LINES = DIFF_STORE_LINES;
 const DIFF_KEYS = ["diffString", "diff", "unifiedDiff", "patch"];
 const BEFORE_KEYS = ["old_string", "oldString", "original", "before"];
 const AFTER_KEYS = ["new_string", "newString", "contents", "content", "after", "fileText"];
@@ -97,7 +100,14 @@ export function diffTexts(before: string, after: string): DiffLine[] {
   return lines;
 }
 
-function withCounts(path: string, op: FileDiff["op"], lines: DiffLine[], added: number, removed: number): FileDiff {
+function withCounts(
+  path: string,
+  op: FileDiff["op"],
+  lines: DiffLine[],
+  added: number,
+  removed: number,
+  truncated = false,
+): FileDiff {
   const countedAdded = lines.filter((line) => line.kind === "add").length;
   const countedRemoved = lines.filter((line) => line.kind === "del").length;
   return {
@@ -106,6 +116,7 @@ function withCounts(path: string, op: FileDiff["op"], lines: DiffLine[], added: 
     added: lines.length > 0 ? countedAdded : added,
     removed: lines.length > 0 ? countedRemoved : removed,
     lines,
+    truncated: truncated || undefined,
   };
 }
 
@@ -124,10 +135,11 @@ export function fileChangeFromTool(key: string, args: unknown, result: unknown):
   else if (before || after) lines = diffTexts(before, after);
   const added = numberField(success, ["linesAdded", "linesCreated"]);
   const removed = numberField(success, ["linesRemoved", "linesDeleted"]);
-  if (key === "deleteToolCall") return withCounts(pathValue, "delete", lines, added, removed || (lines.length === 0 ? 0 : 0));
+  const truncated = lines.length >= MAX_LINES;
+  if (key === "deleteToolCall") return withCounts(pathValue, "delete", lines, added, removed || (lines.length === 0 ? 0 : 0), truncated);
   if (key === "writeToolCall") {
     const op = lines.some((line) => line.kind === "del") ? "modify" : lines.some((line) => line.kind === "add") ? "create" : "modify";
-    return withCounts(pathValue, op, lines, added, removed);
+    return withCounts(pathValue, op, lines, added, removed, truncated);
   }
-  return withCounts(pathValue, "modify", lines, added, removed);
+  return withCounts(pathValue, "modify", lines, added, removed, truncated);
 }

@@ -59,7 +59,13 @@ describe("interpretCliLine", () => {
         },
       }),
     );
-    const result = interpretCliLine(line({ type: "result", subtype: "success" }));
+    const result = interpretCliLine(
+      line({
+        type: "result",
+        subtype: "success",
+        usage: { inputTokens: 4, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      }),
+    );
     expect(init?.effects[0]).toMatchObject({ type: "init", cliSessionId: "cli-1", model: "composer" });
     expect(started?.effects[0]).toMatchObject({ type: "tool-started", name: "写入文件", toolCallId: "c1" });
     expect(finished?.effects[0]).toMatchObject({
@@ -67,7 +73,11 @@ describe("interpretCliLine", () => {
       ok: true,
       file: { path: "/repo/notes.txt", op: "modify" },
     });
-    expect(result?.effects).toEqual([{ type: "turn-finished", ok: true }]);
+    expect(result?.effects[0]).toMatchObject({
+      type: "turn-finished",
+      ok: true,
+      usage: { inputTokens: 4, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    });
   });
 
   it("reports lines that are not JSON", () => {

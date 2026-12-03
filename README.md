@@ -76,7 +76,9 @@ export CURSOR_API_KEYS='key-a,key-b'
 - [0.2.0 规划](./docs/0.2.0-planning.md)
 - [0.3.0 规划](./docs/0.3.0-planning.md)
 - [0.4.0 规划](./docs/0.4.0-planning.md)
-- [0.5.0 规划](./docs/0.5.0-planning.md)
+- [0.5.0 规划](./docs/0.5.0-planning.md) — 侧栏会话与标题
+- [0.5.1 规划](./docs/0.5.1-planning.md) — 版本、许可、CI
+- [0.6.0 规划](./docs/0.6.0-planning.md) — 模型、导出、用量与连接韧性
 
 ## 本地对照仓库
 
@@ -87,4 +89,4 @@ export CURSOR_API_KEYS='key-a,key-b'
 
 ## 许可
 
-未定
+[MIT](./LICENSE)

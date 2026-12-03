@@ -114,6 +114,13 @@ export function sessionStore(home: string) {
         .filter((session): session is SessionResponse => session !== null)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt));
     },
+    remove(id: string): boolean {
+      if (!isSessionId(id)) return false;
+      const file = fileOf(id);
+      if (!fs.existsSync(file)) return false;
+      fs.unlinkSync(file);
+      return true;
+    },
   };
 }
 

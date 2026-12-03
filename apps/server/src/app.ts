@@ -6,6 +6,8 @@ import multer, { MulterError } from "multer";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   configBodySchema,
+  addUsage,
+  emptyUsage,
   interpretCliLine,
   keyBodySchema,
   messageBodySchema,
@@ -145,6 +147,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       cliAvailable,
       workspaceValid,
       busy,
+      runningSessionId: current?.sessionId,
       message,
     });
   });
@@ -219,6 +222,25 @@ export function createApp(options: AppOptions = {}): RunningApp {
       return;
     }
     res.json(redact(session, secrets()));
+  });
+
+  app.delete("/api/sessions/:id", (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    if (current?.sessionId === req.params.id) {
+      sendJson(res, 409, { message: "当前有任务在运行" });
+      return;
+    }
+    if (!sessions.read(req.params.id)) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    sessions.remove(req.params.id);
+    const logFile = path.join(home, "logs", `${req.params.id}.jsonl`);
+    if (fs.existsSync(logFile)) fs.unlinkSync(logFile);
+    res.json({ ok: true });
   });
 
   app.get("/api/files", (req, res) => {
@@ -350,7 +372,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const shown = visible || (mode === "review" ? "代码审查" : metas[0]?.name || "");
     session.blocks.push({ kind: "user", text: shown, mode, attachments: metas });
     if (!session.title || session.title === "未命名") {
-      session.title = shown.replace(/\s+/g, " ").trim().slice(0, 24) || "未命名";
+      session.title = shown.replace(/\s+/g, " ").trim().slice(0, 40) || "未命名";
     }
     session.cwd = workspace;
     session.status = "running";
@@ -555,8 +577,19 @@ export function createApp(options: AppOptions = {}): RunningApp {
             added: effect.file.added,
             removed: effect.file.removed,
             lines: effect.file.lines.map((line) => ({ ...line, text: redact(line.text, hidden) })),
+            truncated: effect.file.truncated,
           });
         }
+      } else if (effect.type === "turn-finished" && effect.ok && effect.usage) {
+        const totals = addUsage(session.usageTotals ?? emptyUsage(), effect.usage);
+        session.usageTotals = totals;
+        session.lastUsage = effect.usage;
+        pushEvent(session, {
+          type: "usage.reported",
+          turn: effect.usage,
+          totals,
+          durationMs: effect.durationMs,
+        });
       } else if (effect.type === "turn-finished" && !effect.ok) {
         if (current?.sessionId === session.id && !current.sawOutput) {
           current.failureText += `\n${JSON.stringify(interpreted.raw)}`;

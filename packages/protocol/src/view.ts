@@ -83,7 +83,14 @@ export function blocksToView(blocks: Block[]): ViewItem[] {
           added: event.added ?? lines.filter((line) => line.kind === "add").length,
           removed: event.removed ?? lines.filter((line) => line.kind === "del").length,
           lines,
+          truncated: event.truncated,
         });
+        break;
+      }
+      case "usage.reported": {
+        const item = ensureAssistant();
+        item.usageTurn = event.turn;
+        item.usageTotals = event.totals;
         break;
       }
       case "session.error": {

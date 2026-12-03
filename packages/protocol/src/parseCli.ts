@@ -1,5 +1,6 @@
 import { fileChangeFromTool, type FileDiff } from "./diff.js";
 import type { LogKind } from "./types.js";
+import { parseUsage, type TokenUsage } from "./usage.js";
 
 export type CliEffect =
   | { type: "init"; cliSessionId?: string; model?: string }
@@ -13,7 +14,7 @@ export type CliEffect =
       result: unknown;
       file?: FileDiff;
     }
-  | { type: "turn-finished"; ok: boolean };
+  | { type: "turn-finished"; ok: boolean; usage?: TokenUsage; durationMs?: number };
 
 export interface CliLine {
   raw: unknown;
@@ -168,11 +169,12 @@ export function interpretCliLine(line: string): CliLine | null {
   }
   if (event.type === "result") {
     const ok = event.subtype === "success" && event.is_error !== true;
+    const durationMs = typeof event.duration_ms === "number" ? event.duration_ms : undefined;
     return {
       raw,
       logKind: "result",
       summary: ok ? "本轮结束" : "运行失败",
-      effects: [{ type: "turn-finished", ok }],
+      effects: [{ type: "turn-finished", ok, usage: parseUsage(event), durationMs }],
     };
   }
   if (event.type === "user") {

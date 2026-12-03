@@ -47,6 +47,8 @@ onUnmounted(() => {
           会话
         </button>
         <span class="title">{{ store.title }}</span>
+        <button type="button" class="ghost" @click="store.copyTranscript()">复制对话</button>
+        <button type="button" class="ghost" @click="store.exportSessionJson()">导出 JSON</button>
         <router-link class="ghost" to="/logs">
           <ScrollText :size="16" aria-hidden="true" />
           日志

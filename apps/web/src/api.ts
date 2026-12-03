@@ -57,6 +57,10 @@ export function getSession(id: string): Promise<SessionResponse> {
   return request(`/api/sessions/${id}`);
 }
 
+export function deleteSession(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export function postMessage(
   id: string,
   body: { text: string; mode: ChatMode; attachmentIds: string[] },

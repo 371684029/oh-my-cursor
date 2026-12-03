@@ -10,6 +10,7 @@ const store = useSessionStore();
 const route = useRoute();
 const router = useRouter();
 const query = ref("");
+const notice = ref("");
 
 const repoName = computed(() => {
   const root = store.config?.workspaceRoot ?? "";
@@ -35,9 +36,24 @@ function relativeTime(iso: string): string {
 }
 
 async function choose(id: string): Promise<void> {
-  await store.openSession(id);
+  notice.value = "";
+  const blocked = await store.openSession(id);
+  if (blocked) {
+    notice.value = blocked;
+    return;
+  }
   if (route.path !== "/") await router.push("/");
   emit("close");
+}
+
+async function remove(id: string, event: Event): Promise<void> {
+  event.stopPropagation();
+  notice.value = "";
+  try {
+    await store.removeSession(id);
+  } catch (caught) {
+    notice.value = caught instanceof Error ? caught.message : "删除失败";
+  }
 }
 </script>
 
@@ -46,6 +62,7 @@ async function choose(id: string): Promise<void> {
   <aside class="sidebar" :class="{ open }" data-testid="session-sidebar">
     <p class="repo" data-testid="repo-name">{{ repoName }}</p>
     <input v-model="query" class="search" type="search" placeholder="搜索" data-testid="session-search" />
+    <p v-if="notice" class="notice">{{ notice }}</p>
     <p v-if="store.sessions.length === 0" class="empty" data-testid="session-empty">还没有对话</p>
     <p v-else-if="visible.length === 0" class="empty">没有匹配的对话</p>
     <button
@@ -59,6 +76,7 @@ async function choose(id: string): Promise<void> {
     >
       <span class="name">{{ session.title || "未命名" }}</span>
       <span class="when">{{ relativeTime(session.updatedAt) }}</span>
+      <span class="remove" title="删除" @click="remove(session.id, $event)">×</span>
     </button>
   </aside>
 </template>
