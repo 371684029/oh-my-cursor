@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
-import { blocksToView, type AgentEvent, type AttachmentMeta, type Block, type ChatMode, type ConfigResponse, type HealthResponse, type SessionResponse } from "@oh-my-cursor/protocol";
-import { addKey, ApiError, createSession, deleteAttachment, getConfig, getHealth, getSession, postMessage, putConfig, removeKey, stopSession, uploadAttachment } from "../api";
+import { blocksToView, type AgentEvent, type AttachmentMeta, type Block, type ChatMode, type ConfigResponse, type HealthResponse, type SessionResponse, type SessionSummary } from "@oh-my-cursor/protocol";
+import { addKey, ApiError, createSession, deleteAttachment, getConfig, getHealth, getSession, listSessions, postMessage, putConfig, removeKey, stopSession, uploadAttachment } from "../api";
 
 const STORAGE_KEY = "oh-my-cursor-session";
 
@@ -15,6 +15,7 @@ export const useSessionStore = defineStore("session", () => {
   const settingsOpen = ref(false);
   const mode = ref<ChatMode>("agent");
   const pending = ref<AttachmentMeta[]>([]);
+  const sessions = ref<SessionSummary[]>([]);
   let socket: WebSocket | null = null;
 
   const view = computed(() => blocksToView(blocks.value));
@@ -63,10 +64,19 @@ export const useSessionStore = defineStore("session", () => {
     };
   }
 
+  async function loadSessions(): Promise<void> {
+    try {
+      sessions.value = await listSessions();
+    } catch {
+      // 列表刷新失败时保留上一次的结果。
+    }
+  }
+
   async function refresh(): Promise<void> {
     try {
       health.value = await getHealth();
       config.value = await getConfig();
+      await loadSessions();
     } catch {
       health.value = null;
     }
@@ -112,6 +122,19 @@ export const useSessionStore = defineStore("session", () => {
       }
     }
     clearLocal();
+    void loadSessions();
+  }
+
+  async function openSession(id: string): Promise<void> {
+    const session = await getSession(id);
+    socket?.close();
+    socket = null;
+    blocks.value = session.blocks;
+    pending.value = [];
+    title.value = session.title || "未命名";
+    applyStatus(session.status);
+    remember(session.id);
+    if (session.status === "running") connect(session.id);
   }
 
   async function attach(file: File): Promise<void> {
@@ -148,6 +171,7 @@ export const useSessionStore = defineStore("session", () => {
       applyStatus("running");
       await postMessage(id, { text: trimmed, mode: nextMode, attachmentIds: attached.map((item) => item.id) });
       connect(id);
+      void loadSessions();
       return true;
     } catch (error) {
       const message = error instanceof ApiError ? error.message : "请求失败";
@@ -188,11 +212,13 @@ export const useSessionStore = defineStore("session", () => {
     settingsOpen,
     mode,
     pending,
+    sessions,
     busy,
     connection,
     refresh,
     restore,
     newChat,
+    openSession,
     attach,
     detach,
     send,

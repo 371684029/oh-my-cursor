@@ -319,8 +319,9 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
 .empty {
   margin: 0;
   text-align: center;
-  color: var(--text-muted);
-  font-size: 15px;
+  color: var(--text-secondary);
+  font-size: 18px;
+  letter-spacing: 0.04em;
 }
 
 .item {
@@ -337,8 +338,9 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
 
 .item.user .plain {
   max-width: 80%;
-  background: var(--bg-hover);
-  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(62, 200, 255, 0.16), rgba(62, 200, 255, 0.08));
+  border: 1px solid rgba(62, 200, 255, 0.28);
+  border-radius: 16px;
   padding: 12px 16px;
 }
 
@@ -360,7 +362,7 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
 .diff {
   margin-top: 12px;
   padding: 10px 14px;
-  background: var(--bg-sidebar);
+  background: var(--bg-elevated);
   border: 1px solid var(--bg-divider);
   border-radius: 12px;
 }
@@ -486,13 +488,17 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
   flex-direction: column;
   gap: 8px;
   padding: 14px 14px 12px 18px;
-  background: var(--bg-sidebar);
+  background: rgba(12, 20, 36, 0.9);
   border: 1px solid var(--bg-divider);
-  border-radius: 16px;
+  border-radius: 18px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
 }
 
 .composer:focus-within {
   border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px rgba(62, 200, 255, 0.14),
+    0 16px 40px rgba(0, 0, 0, 0.28);
 }
 
 textarea {
@@ -544,8 +550,8 @@ textarea:focus {
 }
 
 .mode.active {
-  background: var(--bg-hover);
-  color: var(--text);
+  background: rgba(62, 200, 255, 0.16);
+  color: var(--accent-strong);
 }
 
 .chip,
