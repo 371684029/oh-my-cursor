@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { LogKind } from "@oh-my-cursor/protocol";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import SettingsDialog from "../components/SettingsDialog.vue";
 import TopBar from "../components/TopBar.vue";
@@ -10,6 +10,7 @@ const store = useSessionStore();
 const router = useRouter();
 const filter = ref<LogKind | "">("");
 const openSeq = ref<number | null>(null);
+const scroller = ref<HTMLElement | null>(null);
 let timer = 0;
 
 const filters: Array<{ id: LogKind | ""; label: string }> = [
@@ -37,6 +38,15 @@ onMounted(() => {
 });
 
 onUnmounted(() => window.clearInterval(timer));
+
+watch(
+  () => store.logLines.length,
+  async () => {
+    await nextTick();
+    const node = scroller.value;
+    if (node) node.scrollTop = node.scrollHeight;
+  },
+);
 
 function formatTime(iso: string) {
   const date = new Date(iso);
@@ -93,7 +103,7 @@ function kindLabel(kind: LogKind) {
             {{ item.label }}
           </button>
         </div>
-        <div class="log-lines">
+        <div ref="scroller" class="log-lines" data-testid="log-lines">
           <p v-if="store.logs.length === 0" class="empty">暂无日志</p>
           <article v-for="line in visibleLines" :key="line.seq" class="log-line" data-testid="log-line">
             <button type="button" @click="openSeq = openSeq === line.seq ? null : line.seq">

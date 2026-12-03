@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,18 +18,23 @@ async function boot(env: NodeJS.ProcessEnv) {
   const home = await mkdtemp(path.join(tmpdir(), "ohmc-home-"));
   const workspace = await mkdtemp(path.join(tmpdir(), "ohmc-work-"));
   const argvOut = path.join(home, "argv.json");
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, ...env, OHMC_ARGV_OUT: argvOut, FAKE_AGENT_DELAY: "0" };
   const server = await startServer({
     host: "127.0.0.1",
     port: 0,
     home,
-    env: { ...process.env, ...env, OHMC_ARGV_OUT: argvOut, FAKE_AGENT_DELAY: "0" },
+    env: childEnv,
   });
-  return { server, home, workspace, argvOut };
+  return { server, home, workspace, argvOut, env: childEnv };
 }
 
-async function waitFor(read: () => Promise<SessionState>, pred: (session: SessionState) => boolean) {
+async function waitFor(
+  read: () => Promise<SessionState>,
+  pred: (session: SessionState) => boolean,
+  timeoutMs = 5000,
+) {
   const started = Date.now();
-  while (Date.now() - started < 5000) {
+  while (Date.now() - started < timeoutMs) {
     const session = await read();
     if (pred(session)) return session;
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -185,6 +191,80 @@ describe("网关", () => {
     assert.equal(done.status, "stopped");
     const health = await request(ctx.server.url, "/api/health");
     assert.equal(health.body.busy, false);
+    assert.equal(existsSync(path.join(ctx.home, "agent.pid")), false);
+  });
+
+  it("忽略 SIGTERM 的进程会在 3 秒后被结束", async () => {
+    const ctx = await boot({ CURSOR_API_KEY: secret, CURSOR_CLI_BIN: fakeAgent });
+    opened.push(ctx.server);
+    dirs.push(ctx.home, ctx.workspace);
+    await request(ctx.server.url, "/api/config", {
+      method: "PUT",
+      body: { workspaceRoot: ctx.workspace },
+    });
+    const created = await request(ctx.server.url, "/api/sessions", { method: "POST" });
+    const ready = path.join(ctx.home, "ready");
+    ctx.env.OHMC_READY = ready;
+    const running = await request(ctx.server.url, `/api/sessions/${created.body.id}/messages`, {
+      method: "POST",
+      body: { text: "__STUBBORN__" },
+    });
+    assert.equal(running.status, 202);
+    const readyStarted = Date.now();
+    while (!existsSync(ready)) {
+      if (Date.now() - readyStarted > 5000) throw new Error("等待进程就绪超时");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const started = Date.now();
+    const stopped = await request(ctx.server.url, `/api/sessions/${created.body.id}/stop`, { method: "POST" });
+    assert.equal(stopped.body.stopped, true);
+    const done = await waitFor(
+      async () => (await request(ctx.server.url, `/api/sessions/${created.body.id}`)).body as SessionState,
+      (session) => session.status === "stopped",
+      8000,
+    );
+    assert.equal(done.status, "stopped");
+    assert.ok(Date.now() - started >= 2500);
+    const health = await request(ctx.server.url, "/api/health");
+    assert.equal(health.body.busy, false);
+  });
+
+  it("另一个网关会尊重还活着的进程号", async () => {
+    const ctx = await boot({ CURSOR_API_KEY: secret, CURSOR_CLI_BIN: fakeAgent });
+    opened.push(ctx.server);
+    dirs.push(ctx.home, ctx.workspace);
+    await request(ctx.server.url, "/api/config", {
+      method: "PUT",
+      body: { workspaceRoot: ctx.workspace },
+    });
+    const first = await request(ctx.server.url, "/api/sessions", { method: "POST" });
+    await request(ctx.server.url, `/api/sessions/${first.body.id}/messages`, {
+      method: "POST",
+      body: { text: "__SLEEP__" },
+    });
+    await waitFor(
+      async () => (await request(ctx.server.url, `/api/sessions/${first.body.id}`)).body as SessionState,
+      (session) => session.status === "running",
+    );
+    const lock = JSON.parse(await readFile(path.join(ctx.home, "agent.pid"), "utf8")) as { pid: number };
+    const other = await startServer({ host: "127.0.0.1", port: 0, home: ctx.home, env: ctx.env });
+    opened.push(other);
+    const busy = await request(other.url, "/api/health");
+    assert.equal(busy.body.busy, true);
+    const second = await request(other.url, "/api/sessions", { method: "POST" });
+    const blocked = await request(other.url, `/api/sessions/${second.body.id}/messages`, {
+      method: "POST",
+      body: { text: "另一条" },
+    });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.message, "已有任务在运行");
+    process.kill(lock.pid, "SIGKILL");
+    await waitFor(
+      async () => (await request(ctx.server.url, `/api/sessions/${first.body.id}`)).body as SessionState,
+      (session) => session.status !== "running",
+    );
+    const free = await request(other.url, "/api/health");
+    assert.equal(free.body.busy, false);
   });
 
   it("命令行失败时返回中文错误", async () => {

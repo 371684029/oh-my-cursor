@@ -10,6 +10,7 @@ import {
 } from "@oh-my-cursor/protocol";
 import { probeCli } from "./cliProbe.js";
 import { parseCliLine } from "./parseCliStream.js";
+import { clearLock, liveLock, pidAlive, signalPid, writeLock } from "./procLock.js";
 import { buildAgentArgs, wrapPrompt } from "./prompt.js";
 import { redact } from "./redact.js";
 import { RuntimeStore } from "./store.js";
@@ -45,7 +46,8 @@ export class AgentRunner extends EventEmitter {
   }
 
   isBusy(): boolean {
-    return this.child !== null && this.child.exitCode === null && !this.child.killed;
+    if (this.child !== null && this.child.exitCode === null) return true;
+    return liveLock(this.store.home) !== null;
   }
 
   bin(): string {
@@ -90,6 +92,7 @@ export class AgentRunner extends EventEmitter {
     this.activeSessionId = session.id;
     this.stopping = false;
     this.resultFailed = false;
+    if (child.pid) writeLock(this.store.home, { pid: child.pid, sessionId: session.id });
     session.status = "running";
     session.prompt = userText;
     session.title = titleFrom(userText);
@@ -99,6 +102,7 @@ export class AgentRunner extends EventEmitter {
     this.writeLog(session.id, "system", "开始启动", { bin: this.bin(), model: session.model });
 
     child.on("error", () => {
+      if (child.pid) clearLock(this.store.home, child.pid);
       if (this.child !== child) return;
       this.child = null;
       this.activeSessionId = null;
@@ -111,6 +115,7 @@ export class AgentRunner extends EventEmitter {
       if (!stdoutClosed || !exitInfo || this.child !== child) return;
       if (this.killTimer) clearTimeout(this.killTimer);
       this.killTimer = null;
+      if (child.pid) clearLock(this.store.home, child.pid);
       this.child = null;
       this.activeSessionId = null;
       const { code, signal } = exitInfo;
@@ -155,12 +160,21 @@ export class AgentRunner extends EventEmitter {
   }
 
   stop(sessionId: string): boolean {
-    if (!this.child || this.activeSessionId !== sessionId) return false;
-    this.stopping = true;
-    signalGroup(this.child, "SIGTERM");
-    const child = this.child;
-    this.killTimer = setTimeout(() => {
-      if (this.child === child) signalGroup(child, "SIGKILL");
+    if (this.child && this.activeSessionId === sessionId && this.child.exitCode === null) {
+      this.stopping = true;
+      signalGroup(this.child, "SIGTERM");
+      const child = this.child;
+      this.killTimer = setTimeout(() => {
+        if (this.child === child && child.exitCode === null) signalGroup(child, "SIGKILL");
+      }, 3000);
+      return true;
+    }
+    const lock = liveLock(this.store.home);
+    if (!lock || lock.sessionId !== sessionId) return false;
+    signalPid(lock.pid, "SIGTERM");
+    const pid = lock.pid;
+    setTimeout(() => {
+      if (pidAlive(pid)) signalPid(pid, "SIGKILL");
     }, 3000);
     return true;
   }
@@ -256,17 +270,8 @@ function titleFrom(text: string): string {
 }
 
 function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  const pid = child.pid;
-  if (!pid) return;
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      /* 进程已经退出 */
-    }
-  }
+  if (!child.pid) return;
+  signalPid(child.pid, signal);
 }
 
 export function publicConfig(config: { workspaceRoot: string; model: string; cursorBin: string }) {

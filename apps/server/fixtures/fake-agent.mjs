@@ -21,6 +21,28 @@ if (prompt.includes("__SLEEP__")) {
   process.exit(0);
 }
 
+if (prompt.includes("__STUBBORN__")) {
+  process.on("SIGTERM", () => {});
+  if (process.env.OHMC_READY) fs.writeFileSync(process.env.OHMC_READY, "ready");
+  await sleep(30_000);
+  process.exit(0);
+}
+
+if (prompt.includes("__SCROLL__")) {
+  for (let index = 1; index <= 40; index += 1) {
+    if (delay > 0) await sleep(delay);
+    process.stdout.write(
+      `${JSON.stringify({
+        type: "assistant",
+        timestamp_ms: index,
+        message: { role: "assistant", content: [{ type: "text", text: `第${index}行\n` }] },
+      })}\n`,
+    );
+  }
+  process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", result: "done" })}\n`);
+  process.exit(0);
+}
+
 if (prompt.includes("__FAIL__")) {
   process.stderr.write("boom\n");
   process.exit(2);
