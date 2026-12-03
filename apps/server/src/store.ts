@@ -111,7 +111,8 @@ export function sessionStore(home: string) {
         .readdirSync(dir)
         .filter((name) => name.endsWith(".json"))
         .map((name) => this.read(name.slice(0, -".json".length)))
-        .filter((session): session is SessionResponse => session !== null);
+        .filter((session): session is SessionResponse => session !== null)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt));
     },
   };
 }

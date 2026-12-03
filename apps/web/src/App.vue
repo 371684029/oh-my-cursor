@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { ScrollText, Settings, SquarePen } from "lucide-vue-next";
+import SessionSidebar from "./components/SessionSidebar.vue";
 import { useSessionStore } from "./stores/session";
 
 const route = useRoute();
 const store = useSessionStore();
+const drawer = ref(false);
 const isLogs = computed(() => route.path.startsWith("/logs"));
 const statusTitle = computed(() => {
   const count = store.health?.keyCount ?? 0;
@@ -30,13 +32,19 @@ onUnmounted(() => {
     <header class="topbar">
       <template v-if="isLogs">
         <router-link class="ghost" to="/">返回对话</router-link>
+        <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
+          会话
+        </button>
         <span class="spacer" />
         <span class="brand">日志</span>
       </template>
       <template v-else>
-        <button type="button" class="ghost" @click="store.newChat()">
+        <button type="button" class="ghost" data-testid="new-chat" @click="store.newChat()">
           <SquarePen :size="16" aria-hidden="true" />
           新对话
+        </button>
+        <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
+          会话
         </button>
         <span class="title">{{ store.title }}</span>
         <router-link class="ghost" to="/logs">
@@ -53,8 +61,11 @@ onUnmounted(() => {
         </span>
       </template>
     </header>
-    <div class="view">
-      <router-view />
+    <div class="body">
+      <SessionSidebar :open="drawer" @close="drawer = false" />
+      <div class="view">
+        <router-view />
+      </div>
     </div>
   </div>
 </template>

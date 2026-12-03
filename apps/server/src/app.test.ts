@@ -59,6 +59,24 @@ afterEach(async () => {
 });
 
 describe("gateway", () => {
+  it("lists sessions newest first without message bodies", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    const port = await boot();
+    const first = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as { id: string };
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const second = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as { id: string };
+    const listed = (await fetch(`http://127.0.0.1:${port}/api/sessions`).then((res) => res.json())) as Array<
+      Record<string, unknown>
+    >;
+    expect(listed.map((item) => item.id)).toEqual([second.id, first.id]);
+    expect(listed.every((item) => !("blocks" in item))).toBe(true);
+    expect(JSON.stringify(listed)).not.toContain(secret);
+  });
+
   it("reports a missing key in Chinese", async () => {
     delete process.env.CURSOR_API_KEY;
     delete process.env.CURSOR_API_KEYS;
