@@ -1,4 +1,6 @@
 import type {
+  AttachmentMeta,
+  ChatMode,
   ConfigResponse,
   HealthResponse,
   KeyHint,
@@ -55,8 +57,28 @@ export function getSession(id: string): Promise<SessionResponse> {
   return request(`/api/sessions/${id}`);
 }
 
-export function postMessage(id: string, text: string): Promise<{ ok: boolean }> {
-  return request(`/api/sessions/${id}/messages`, { method: "POST", body: JSON.stringify({ text }) });
+export function postMessage(
+  id: string,
+  body: { text: string; mode: ChatMode; attachmentIds: string[] },
+): Promise<{ ok: boolean }> {
+  return request(`/api/sessions/${id}/messages`, { method: "POST", body: JSON.stringify(body) });
+}
+
+export async function uploadAttachment(sessionId: string, file: File): Promise<AttachmentMeta> {
+  const body = new FormData();
+  body.set("file", file);
+  const response = await fetch(`/api/sessions/${sessionId}/attachments`, { method: "POST", body });
+  const data = (await response.json().catch(() => ({}))) as { message?: string };
+  if (!response.ok) throw new ApiError(response.status, data.message || "文件无效");
+  return data as AttachmentMeta;
+}
+
+export function deleteAttachment(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/attachments/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function listFiles(query: string): Promise<{ files: string[] }> {
+  return request(`/api/files?q=${encodeURIComponent(query)}`);
 }
 
 export function stopSession(id: string): Promise<{ ok: boolean }> {

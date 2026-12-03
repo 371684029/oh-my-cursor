@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import readline from "node:readline";
+import type { ChatMode } from "@oh-my-cursor/protocol";
 
 export type SpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
@@ -20,8 +21,18 @@ export function resolveCommand(cursorBin: string): { cmd: string; prefix: string
   return { cmd: parts[0] ?? "agent", prefix: parts.slice(1) };
 }
 
-export function agentArgs(prefix: string[], prompt: string, model: string, resumeId?: string): string[] {
-  const args = [...prefix, "-p", "--force", "--output-format", "stream-json", "--stream-partial-output"];
+export function agentArgs(
+  prefix: string[],
+  prompt: string,
+  model: string,
+  resumeId?: string,
+  mode: ChatMode = "agent",
+): string[] {
+  const args = [...prefix, "-p"];
+  if (mode === "plan") args.push("--mode", "plan");
+  else if (mode === "ask" || mode === "review") args.push("--mode", "ask");
+  else args.push("--force");
+  args.push("--output-format", "stream-json", "--stream-partial-output");
   if (model.trim()) args.push("--model", model.trim());
   if (resumeId) args.push("--resume", resumeId);
   args.push(prompt);

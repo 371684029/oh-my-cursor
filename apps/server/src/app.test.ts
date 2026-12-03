@@ -481,6 +481,107 @@ describe("gateway", () => {
     expect(session).not.toContain("密钥不可用");
     expect(log).not.toContain("已切换密钥");
   });
+
+  it("stores several CURSOR_API_KEY values from settings without echoing them", async () => {
+    delete process.env.CURSOR_API_KEY;
+    delete process.env.CURSOR_API_KEYS;
+    const first = "cursor_settings_key_super_aaa1";
+    const second = "cursor_settings_key_super_bbb2";
+    const port = await boot();
+    for (const token of [first, second]) {
+      const added = await fetch(`http://127.0.0.1:${port}/api/keys`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      expect(added.status).toBe(200);
+    }
+    const config = await fetch(`http://127.0.0.1:${port}/api/config`).then((res) => res.text());
+    expect(config).toContain("••••aaa1");
+    expect(config).toContain("••••bbb2");
+    expect(config).not.toContain(first);
+    expect(config).not.toContain(second);
+    const health = (await fetch(`http://127.0.0.1:${port}/api/health`).then((res) => res.json())) as { keyCount: number };
+    expect(health.keyCount).toBe(2);
+  });
+
+  it("plans, reviews, and attaches a file inside the same session", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    delete process.env.CURSOR_API_KEYS;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "ok";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    fs.writeFileSync(path.join(workspace, "note.txt"), "hello");
+    fs.mkdirSync(path.join(workspace, "node_modules"));
+    fs.writeFileSync(path.join(workspace, "node_modules", "skip.js"), "nope");
+    const listed = (await fetch(`http://127.0.0.1:${port}/api/files?q=note`).then((res) => res.json())) as {
+      files: string[];
+    };
+    expect(listed.files).toContain("note.txt");
+    expect(listed.files.join(" ")).not.toContain("node_modules");
+
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const body = new FormData();
+    body.set("file", new File([Buffer.from("see me")], "note.txt", { type: "text/plain" }));
+    const uploaded = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/attachments`, {
+      method: "POST",
+      body,
+    });
+    expect(uploaded.status).toBe(200);
+    const meta = (await uploaded.json()) as { id: string; name: string; kind: string };
+    expect(meta).toMatchObject({ name: "note.txt", kind: "file" });
+    const tooBig = new FormData();
+    tooBig.set("file", new File([Buffer.alloc(5 * 1024 * 1024 + 1)], "big.bin", { type: "application/octet-stream" }));
+    const rejected = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/attachments`, {
+      method: "POST",
+      body: tooBig,
+    });
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toEqual({ message: "文件太大" });
+
+    const planned = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "改登录", mode: "plan", attachmentIds: [meta.id] }),
+    });
+    expect(planned.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+    expect(running?.spawns[0]?.args).toEqual(expect.arrayContaining(["--mode", "plan"]));
+    expect(running?.spawns[0]?.args).not.toContain("--force");
+    expect(running?.spawns[0]?.args.at(-1)).toContain("请先给出计划，先不要改文件。");
+    expect(running?.spawns[0]?.args.at(-1)).toContain("note.txt");
+    expect(running?.spawns[0]?.args.join(" ")).not.toContain(secret);
+
+    const reviewed = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "", mode: "review" }),
+    });
+    expect(reviewed.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.blocks.filter((block) => block.kind === "user").length === 2 && session.status === "done";
+    });
+    expect(running?.spawns[1]?.args).toEqual(expect.arrayContaining(["--mode", "ask", "--resume", "cli-fixture"]));
+    expect(running?.spawns[1]?.args.at(-1)).toContain("请审查代码，只列出问题、原因和建议，不要改文件。");
+    const session = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(session).not.toContain("see me");
+    expect(session).toContain("note.txt");
+  });
 });
 
 async function waitFor(predicate: () => Promise<boolean>): Promise<void> {

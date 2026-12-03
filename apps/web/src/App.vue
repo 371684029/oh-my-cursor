@@ -53,6 +53,8 @@ onUnmounted(() => {
         </span>
       </template>
     </header>
-    <router-view />
+    <div class="view">
+      <router-view />
+    </div>
   </div>
 </template>

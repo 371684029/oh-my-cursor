@@ -10,8 +10,18 @@ export type AgentEvent =
   | { type: "session.error"; message: string; code?: string }
   | { type: "session.finished"; exitCode: number };
 
+export type ChatMode = "agent" | "plan" | "ask" | "review";
+
+export interface AttachmentMeta {
+  id: string;
+  name: string;
+  kind: "image" | "file";
+  mediaType: string;
+  bytes: number;
+}
+
 export type Block =
-  | { kind: "user"; text: string }
+  | { kind: "user"; text: string; mode?: ChatMode; attachments?: AttachmentMeta[] }
   | { kind: "event"; event: AgentEvent };
 
 export type SessionStatus = "idle" | "running" | "done" | "error";
@@ -96,11 +106,23 @@ export interface ViewItem {
   text: string;
   tools: ViewTool[];
   files: ViewFile[];
+  mode?: ChatMode;
+  attachments: AttachmentMeta[];
 }
 
-export const messageBodySchema = z.object({
-  text: z.string().trim().min(1).max(100_000),
-});
+export const chatModeSchema = z.enum(["agent", "plan", "ask", "review"]);
+
+export const messageBodySchema = z
+  .object({
+    text: z.string().trim().max(100_000).optional().default(""),
+    mode: chatModeSchema.optional().default("agent"),
+    attachmentIds: z.array(z.string().uuid()).max(8).optional().default([]),
+  })
+  .superRefine((value, ctx) => {
+    if (!value.text && value.mode !== "review" && value.attachmentIds.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "请输入内容", path: ["text"] });
+    }
+  });
 
 export const configBodySchema = z.object({
   workspaceRoot: z.string().max(4096),

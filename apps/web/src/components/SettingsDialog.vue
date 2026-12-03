@@ -10,9 +10,25 @@ const model = ref(store.config?.model ?? "");
 const token = ref("");
 const error = ref("");
 
+function splitKeys(raw: string): string[] {
+  return raw
+    .split(/[\s,]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+async function addKeys(): Promise<void> {
+  const parts = splitKeys(token.value);
+  for (const part of parts) {
+    await store.saveKey(part);
+  }
+  token.value = "";
+}
+
 async function save(): Promise<void> {
   error.value = "";
   try {
+    if (token.value.trim()) await addKeys();
     await store.saveConfig({
       workspaceRoot: workspaceRoot.value,
       model: model.value,
@@ -26,11 +42,9 @@ async function save(): Promise<void> {
 
 async function add(): Promise<void> {
   error.value = "";
-  const next = token.value.trim();
-  if (!next) return;
+  if (!token.value.trim()) return;
   try {
-    await store.saveKey(next);
-    token.value = "";
+    await addKeys();
   } catch (caught) {
     error.value = caught instanceof ApiError ? caught.message : "密钥无效";
   }
@@ -57,23 +71,24 @@ async function remove(id: string): Promise<void> {
 
       <div class="keys">
         <div class="keys-head">
-          <span>密钥</span>
-          <span class="note">失败时自动换下一条</span>
+          <label for="cursor-key">CURSOR_API_KEY</label>
+          <span class="note">可以配置多条，失败时自动换下一条</span>
         </div>
-        <p v-if="(store.config?.keys.length ?? 0) === 0" class="note">还没有密钥</p>
+        <p v-if="(store.config?.keys.length ?? 0) === 0" class="note">还没有配置</p>
         <ul v-else>
           <li v-for="item in store.config?.keys ?? []" :key="item.id">
             <span class="hint">{{ item.hint }}</span>
-            <span class="note">{{ item.source === "env" ? "环境变量" : "本机" }}</span>
+            <span class="note">{{ item.source === "env" ? "环境变量" : "设置" }}</span>
             <button v-if="item.source === 'local'" type="button" class="ghost" @click="remove(item.id)">移除</button>
           </li>
         </ul>
         <div class="add">
           <input
+            id="cursor-key"
             v-model="token"
             type="password"
             autocomplete="new-password"
-            placeholder="粘贴新的密钥"
+            placeholder="粘贴一条或多条，用逗号或换行分开"
             @keydown.enter.prevent="add"
           />
           <button type="button" class="ghost" :disabled="token.trim().length === 0" @click="add">添加</button>

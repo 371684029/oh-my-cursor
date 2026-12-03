@@ -29,6 +29,7 @@ export function blocksToView(blocks: Block[]): ViewItem[] {
       text: "",
       tools: [],
       files: [],
+      attachments: [],
     };
     items.push(created);
     return created;
@@ -36,7 +37,15 @@ export function blocksToView(blocks: Block[]): ViewItem[] {
 
   blocks.forEach((block, index) => {
     if (block.kind === "user") {
-      items.push({ id: `u-${index}`, role: "user", text: block.text, tools: [], files: [] });
+      items.push({
+        id: `u-${index}`,
+        role: "user",
+        text: block.text,
+        mode: block.mode,
+        attachments: block.attachments ?? [],
+        tools: [],
+        files: [],
+      });
       return;
     }
     const event = block.event;
@@ -71,7 +80,7 @@ export function blocksToView(blocks: Block[]): ViewItem[] {
         break;
       }
       case "session.error": {
-        items.push({ id: `e-${index}`, role: "error", text: event.message, tools: [], files: [] });
+        items.push({ id: `e-${index}`, role: "error", text: event.message, tools: [], files: [], attachments: [] });
         break;
       }
       default:

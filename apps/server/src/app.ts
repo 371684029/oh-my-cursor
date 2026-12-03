@@ -1,5 +1,8 @@
+import fs from "node:fs";
+import path from "node:path";
 import { createServer, type Server } from "node:http";
 import express, { type NextFunction, type Request, type Response } from "express";
+import multer, { MulterError } from "multer";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   configBodySchema,
@@ -7,12 +10,17 @@ import {
   keyBodySchema,
   messageBodySchema,
   type AgentEvent,
+  type AttachmentMeta,
+  type ChatMode,
   type ConfigResponse,
   type LogEntry,
   type LogKind,
   type SessionResponse,
 } from "@oh-my-cursor/protocol";
+import { attachmentStore } from "./attachments.js";
+import { listWorkspaceFiles } from "./files.js";
 import { hintOf, isAuthFailure, KeyPool, type PoolKey } from "./keys.js";
+import { composePrompt } from "./prompt.js";
 import { redact } from "./redact.js";
 import { agentArgs, resolveCommand, startProcess, type SpawnFn, type SpawnRecord } from "./runner.js";
 import {
@@ -60,6 +68,8 @@ export function createApp(options: AppOptions = {}): RunningApp {
   const sessions = sessionStore(home);
   const logs = logStore(home);
   const pool = new KeyPool(home);
+  const attachments = attachmentStore(home);
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   const app = express();
   const server = createServer(app);
   const sockets = new WebSocketServer({ server, path: "/ws" });
@@ -211,10 +221,84 @@ export function createApp(options: AppOptions = {}): RunningApp {
     res.json(redact(session, secrets()));
   });
 
+  app.get("/api/files", (req, res) => {
+    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    if (!workspace) {
+      sendJson(res, 400, { message: "仓库路径无效" });
+      return;
+    }
+    const query = typeof req.query.q === "string" ? req.query.q.slice(0, 200) : "";
+    res.json({ files: listWorkspaceFiles(workspace, query) });
+  });
+
+  app.post("/api/sessions/:id/attachments", (req, res) => {
+    if (!sessions.read(req.params.id)) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    upload.single("file")(req, res, (error) => {
+      if (error) {
+        const tooBig = error instanceof MulterError && error.code === "LIMIT_FILE_SIZE";
+        sendJson(res, 400, { message: tooBig ? "文件太大" : "文件无效" });
+        return;
+      }
+      const file = req.file;
+      if (!file) {
+        sendJson(res, 400, { message: "请选择文件" });
+        return;
+      }
+      const saved = attachments.save(req.params.id, {
+        buffer: file.buffer,
+        originalName: file.originalname,
+        mediaType: file.mimetype,
+        bytes: file.size,
+      });
+      if (!saved.ok) {
+        sendJson(res, 400, { message: saved.message });
+        return;
+      }
+      res.json(saved.meta);
+    });
+  });
+
+  app.get("/api/attachments/:id", (req, res) => {
+    const item = attachments.get(req.params.id);
+    const root = path.join(home, "uploads");
+    if (!item) {
+      sendJson(res, 404, { message: "找不到附件" });
+      return;
+    }
+    let real = "";
+    let realRoot = "";
+    try {
+      real = fs.realpathSync(item.path);
+      realRoot = fs.realpathSync(root);
+    } catch {
+      sendJson(res, 404, { message: "找不到附件" });
+      return;
+    }
+    if (real !== realRoot && !real.startsWith(`${realRoot}${path.sep}`)) {
+      sendJson(res, 404, { message: "找不到附件" });
+      return;
+    }
+    res.setHeader("Content-Type", item.mediaType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.sendFile(real);
+  });
+
+  app.delete("/api/attachments/:id", (req, res) => {
+    if (!attachments.remove(req.params.id)) {
+      sendJson(res, 404, { message: "找不到附件" });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
   app.post("/api/sessions/:id/messages", (req, res) => {
     const parsed = messageBodySchema.safeParse(req.body);
     if (!parsed.success) {
-      sendJson(res, 400, { message: "请输入内容" });
+      const invalidMode = parsed.error.issues.some((issue) => issue.path[0] === "mode");
+      sendJson(res, 400, { message: invalidMode ? "模式无效" : "请输入内容" });
       return;
     }
     const keys = pool.order();
@@ -242,21 +326,42 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 400, { message: "命令行不可用" });
       return;
     }
-    const text = redact(parsed.data.text, secrets());
-    session.blocks.push({ kind: "user", text });
+    const stored = parsed.data.attachmentIds.map((id) => attachments.get(id));
+    if (stored.some((item) => !item || item.sessionId !== session.id)) {
+      sendJson(res, 400, { message: "找不到附件" });
+      return;
+    }
+    const files = stored.flatMap((item) => (item ? [item] : []));
+    const metas: AttachmentMeta[] = files.map(({ id, name, kind, mediaType, bytes }) => ({
+      id,
+      name,
+      kind,
+      mediaType,
+      bytes,
+    }));
+    const mode: ChatMode = parsed.data.mode;
+    const visible = redact(parsed.data.text, secrets());
+    const prompt = composePrompt({
+      text: visible,
+      mode,
+      workspace,
+      attachments: files.map((item) => ({ name: item.name, kind: item.kind, path: item.path })),
+    });
+    const shown = visible || (mode === "review" ? "代码审查" : metas[0]?.name || "");
+    session.blocks.push({ kind: "user", text: shown, mode, attachments: metas });
     if (!session.title || session.title === "未命名") {
-      session.title = text.replace(/\s+/g, " ").trim().slice(0, 24) || "未命名";
+      session.title = shown.replace(/\s+/g, " ").trim().slice(0, 24) || "未命名";
     }
     session.cwd = workspace;
     session.status = "running";
     save(session);
-    logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text } }));
+    logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text: shown, mode } }));
     pushEvent(session, { type: "session.started", sessionId: session.id, cwd: workspace }, {
       kind: "system",
       summary: "开始启动",
-      raw: { cwd: workspace },
+      raw: { cwd: workspace, mode },
     });
-    beginRun(session, text, session.cliSessionId, keys, 0);
+    beginRun(session, prompt, session.cliSessionId, keys, 0, mode);
     res.json({ ok: true, sessionId: session.id });
   });
 
@@ -330,6 +435,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     resumeId: string | undefined,
     keys: PoolKey[],
     offset: number,
+    mode: ChatMode,
   ): void {
     const key = keys[offset];
     if (!key) {
@@ -339,7 +445,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     }
     const config = configs.read();
     const command = resolveCommand(config.cursorBin);
-    const args = agentArgs(command.prefix, text, config.model, resumeId);
+    const args = agentArgs(command.prefix, text, config.model, resumeId, mode);
     const env = childEnv(key.secret);
     const attempt: Attempt = {
       id: ++attemptSeq,
@@ -384,7 +490,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
             raw: {},
           });
         },
-        onClose: (code) => settle(attempt.id, session.id, text, resumeId, keys, offset, code),
+        onClose: (code) => settle(attempt.id, session.id, text, resumeId, keys, offset, code, mode),
       });
     } catch {
       attempt.spawnFailed = true;
@@ -461,6 +567,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     keys: PoolKey[],
     offset: number,
     code: number,
+    mode: ChatMode,
   ): void {
     const attempt = current;
     if (!attempt || attempt.id !== attemptId) return;
@@ -483,7 +590,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
         current = null;
         return;
       }
-      beginRun(live, text, resumeId, keys, offset + 1);
+      beginRun(live, text, resumeId, keys, offset + 1, mode);
       return;
     }
     if (code === 0) pool.preferId(attempt.keyId);

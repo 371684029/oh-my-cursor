@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
-import { blocksToView, type AgentEvent, type Block, type ConfigResponse, type HealthResponse, type SessionResponse } from "@oh-my-cursor/protocol";
-import { addKey, ApiError, createSession, getConfig, getHealth, getSession, postMessage, putConfig, removeKey, stopSession } from "../api";
+import { blocksToView, type AgentEvent, type AttachmentMeta, type Block, type ChatMode, type ConfigResponse, type HealthResponse, type SessionResponse } from "@oh-my-cursor/protocol";
+import { addKey, ApiError, createSession, deleteAttachment, getConfig, getHealth, getSession, postMessage, putConfig, removeKey, stopSession, uploadAttachment } from "../api";
 
 const STORAGE_KEY = "oh-my-cursor-session";
 
@@ -13,6 +13,8 @@ export const useSessionStore = defineStore("session", () => {
   const health = ref<HealthResponse | null>(null);
   const config = ref<ConfigResponse | null>(null);
   const settingsOpen = ref(false);
+  const mode = ref<ChatMode>("agent");
+  const pending = ref<AttachmentMeta[]>([]);
   let socket: WebSocket | null = null;
 
   const view = computed(() => blocksToView(blocks.value));
@@ -87,9 +89,18 @@ export const useSessionStore = defineStore("session", () => {
     socket?.close();
     socket = null;
     blocks.value = [];
+    pending.value = [];
+    mode.value = "agent";
     title.value = "未命名";
     applyStatus("idle");
     remember(null);
+  }
+
+  async function ensureSession(): Promise<string | null> {
+    if (sessionId.value) return sessionId.value;
+    const created = await createSession();
+    remember(created.id);
+    return created.id;
   }
 
   async function newChat(): Promise<void> {
@@ -103,20 +114,39 @@ export const useSessionStore = defineStore("session", () => {
     clearLocal();
   }
 
-  async function send(text: string): Promise<boolean> {
-    const trimmed = text.trim();
-    if (!trimmed || busy.value) return false;
+  async function attach(file: File): Promise<void> {
+    if (pending.value.length >= 8) throw new ApiError(400, "一次最多 8 个文件");
+    const id = await ensureSession();
+    if (!id) return;
+    const meta = await uploadAttachment(id, file);
+    pending.value = [...pending.value, meta];
+  }
+
+  async function detach(id: string): Promise<void> {
+    pending.value = pending.value.filter((item) => item.id !== id);
     try {
-      if (!sessionId.value) {
-        const created = await createSession();
-        remember(created.id);
-      }
-      const id = sessionId.value;
+      await deleteAttachment(id);
+    } catch {
+      // 芯片已经拿掉，发送时不会再带上。
+    }
+  }
+
+  async function send(text: string, forcedMode?: ChatMode): Promise<boolean> {
+    const trimmed = text.trim();
+    const nextMode = forcedMode ?? mode.value;
+    const attached = [...pending.value];
+    if (busy.value) return false;
+    if (!trimmed && nextMode !== "review" && attached.length === 0) return false;
+    try {
+      const id = await ensureSession();
       if (!id) return false;
-      if (title.value === "未命名") title.value = trimmed.replace(/\s+/g, " ").slice(0, 24) || "未命名";
-      blocks.value = [...blocks.value, { kind: "user", text: trimmed }];
+      const shown = trimmed || (nextMode === "review" ? "代码审查" : attached[0]?.name || "未命名");
+      if (title.value === "未命名") title.value = shown.replace(/\s+/g, " ").slice(0, 24) || "未命名";
+      blocks.value = [...blocks.value, { kind: "user", text: shown, mode: nextMode, attachments: attached }];
+      pending.value = [];
+      if (forcedMode) mode.value = forcedMode;
       applyStatus("running");
-      await postMessage(id, trimmed);
+      await postMessage(id, { text: trimmed, mode: nextMode, attachmentIds: attached.map((item) => item.id) });
       connect(id);
       return true;
     } catch (error) {
@@ -156,11 +186,15 @@ export const useSessionStore = defineStore("session", () => {
     health,
     config,
     settingsOpen,
+    mode,
+    pending,
     busy,
     connection,
     refresh,
     restore,
     newChat,
+    attach,
+    detach,
     send,
     stop,
     saveConfig,
