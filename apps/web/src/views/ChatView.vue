@@ -314,10 +314,6 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
       <p v-if="store.contextLine" class="usage dock-usage">{{ store.contextLine }}</p>
       <button v-if="canBuild" type="button" class="ghost build" @click="buildPlan()">按此执行</button>
       <form class="composer" @submit.prevent="submit">
-        <label class="model-row">
-          模型
-          <input v-model="modelDraft" class="model" placeholder="默认" @blur="saveModel" />
-        </label>
         <div class="mode-row" role="tablist" aria-label="对话模式">
           <button
             v-for="item in modes"
@@ -329,6 +325,10 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
           >
             {{ item.label }}
           </button>
+          <label class="model-inline">
+            <span class="sr">模型</span>
+            <input v-model="modelDraft" class="model" placeholder="模型" aria-label="模型" @blur="saveModel" />
+          </label>
         </div>
         <div v-if="store.pending.length" class="pending">
           <span v-for="file in store.pending" :key="file.id" class="chip">
@@ -576,21 +576,28 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
   margin: 0 auto 6px;
 }
 
-.model-row {
+.model-inline {
+  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
 }
 
 .model {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 10px;
+  width: 7.5rem;
+  padding: 4px 8px;
   border-radius: 8px;
   border: 1px solid var(--bg-divider);
-  background: var(--bg-main);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 .diff-more {
@@ -664,6 +671,7 @@ textarea:focus {
 .pending {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
