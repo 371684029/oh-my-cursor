@@ -154,8 +154,14 @@ describe("gateway", () => {
     expect(view.find((item) => item.role === "assistant")?.tools.map((tool) => tool.name)).toEqual([
       "读取文件",
       "写入文件",
+      "编辑文件",
+      "删除文件",
     ]);
-    expect(view.find((item) => item.role === "assistant")?.files).toEqual([{ path: "notes.txt", op: "modify" }]);
+    const files = view.find((item) => item.role === "assistant")?.files ?? [];
+    expect(files.map((file) => file.op)).toEqual(["create", "modify", "delete"]);
+    expect(files[0]?.lines.map((line) => line.kind)).toEqual(["add", "add"]);
+    expect(files[1]?.lines.map((line) => line.kind)).toEqual(["del", "add", "ctx"]);
+    expect(files[2]?.lines.map((line) => line.kind)).toEqual(["del"]);
     expect(session.status).toBe("done");
 
     const spawnCall = running?.spawns[0];
@@ -581,6 +587,37 @@ describe("gateway", () => {
     const session = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
     expect(session).not.toContain("see me");
     expect(session).toContain("note.txt");
+  });
+
+  it("runs a goal with agent permissions and a /goal prompt", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    delete process.env.CURSOR_API_KEYS;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "ok";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const posted = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "把登录改成中文", mode: "goal" }),
+    });
+    expect(posted.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+    expect(running?.spawns[0]?.args).toContain("--force");
+    expect(running?.spawns[0]?.args).not.toContain("--mode");
+    expect(running?.spawns[0]?.args.at(-1)).toContain("/goal 把登录改成中文");
   });
 });
 

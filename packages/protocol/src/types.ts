@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DiffLine } from "./diff.js";
 
 export type AgentEvent =
   | { type: "session.started"; sessionId: string; cwd: string }
@@ -6,11 +7,18 @@ export type AgentEvent =
   | { type: "tool.started"; toolCallId: string; name: string; args: unknown }
   | { type: "tool.output"; toolCallId: string; chunk: string }
   | { type: "tool.finished"; toolCallId: string; result: unknown }
-  | { type: "file.changed"; path: string; op: "create" | "modify" | "delete" }
+  | {
+      type: "file.changed";
+      path: string;
+      op: "create" | "modify" | "delete";
+      added?: number;
+      removed?: number;
+      lines?: DiffLine[];
+    }
   | { type: "session.error"; message: string; code?: string }
   | { type: "session.finished"; exitCode: number };
 
-export type ChatMode = "agent" | "plan" | "ask" | "review";
+export type ChatMode = "agent" | "plan" | "ask" | "review" | "goal" | "debug";
 
 export interface AttachmentMeta {
   id: string;
@@ -98,6 +106,9 @@ export interface ViewTool {
 export interface ViewFile {
   path: string;
   op: "create" | "modify" | "delete";
+  added: number;
+  removed: number;
+  lines: DiffLine[];
 }
 
 export interface ViewItem {
@@ -110,7 +121,7 @@ export interface ViewItem {
   attachments: AttachmentMeta[];
 }
 
-export const chatModeSchema = z.enum(["agent", "plan", "ask", "review"]);
+export const chatModeSchema = z.enum(["agent", "plan", "ask", "review", "goal", "debug"]);
 
 export const messageBodySchema = z
   .object({

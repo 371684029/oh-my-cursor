@@ -77,7 +77,52 @@ if (mode === "hold") {
     tool_call: {
       writeToolCall: {
         args: { path: "notes.txt" },
-        result: { success: { path: "notes.txt", linesCreated: 1, fileSize: 6 } },
+        result: {
+          success: {
+            path: "notes.txt",
+            linesCreated: 2,
+            diffString: "@@ -0,0 +1,2 @@\n+第一行\n+第二行\n",
+          },
+        },
+      },
+    },
+  });
+  emit({
+    type: "tool_call",
+    subtype: "started",
+    call_id: "edit-1",
+    tool_call: { editToolCall: { args: { path: "notes.txt" } } },
+  });
+  emit({
+    type: "tool_call",
+    subtype: "completed",
+    call_id: "edit-1",
+    tool_call: {
+      editToolCall: {
+        args: { path: "notes.txt", old_string: "第一行", new_string: "改过的第一行" },
+        result: {
+          success: {
+            path: "notes.txt",
+            diffString: "@@ -1,2 +1,2 @@\n-第一行\n+改过的第一行\n 第二行\n",
+          },
+        },
+      },
+    },
+  });
+  emit({
+    type: "tool_call",
+    subtype: "started",
+    call_id: "delete-1",
+    tool_call: { deleteToolCall: { args: { path: "old.txt" } } },
+  });
+  emit({
+    type: "tool_call",
+    subtype: "completed",
+    call_id: "delete-1",
+    tool_call: {
+      deleteToolCall: {
+        args: { path: "old.txt" },
+        result: { success: { path: "old.txt", diffString: "@@ -1 +0,0 @@\n-过期内容\n" } },
       },
     },
   });

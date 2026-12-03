@@ -19,12 +19,16 @@ const modes: Array<{ id: ChatMode; label: string }> = [
   { id: "plan", label: "计划" },
   { id: "ask", label: "提问" },
   { id: "review", label: "审查" },
+  { id: "goal", label: "目标" },
+  { id: "debug", label: "调试" },
 ];
 const modeCopy: Record<ChatMode, { placeholder: string; send: string }> = {
-  agent: { placeholder: "描述你想做的事", send: "发送" },
-  plan: { placeholder: "描述你想先规划的事", send: "生成计划" },
-  ask: { placeholder: "想了解哪一段代码", send: "提问" },
-  review: { placeholder: "要审查的范围，可留空", send: "开始审查" },
+  agent: { placeholder: "描述你想做的事，图片和文件可以直接粘贴", send: "发送" },
+  plan: { placeholder: "描述你想先规划的事，图片和文件可以直接粘贴", send: "生成计划" },
+  ask: { placeholder: "想了解哪一段代码，图片和文件可以直接粘贴", send: "提问" },
+  review: { placeholder: "要审查的范围，可留空，也可以直接粘贴", send: "开始审查" },
+  goal: { placeholder: "写下要做到的结果，图片和文件可以直接粘贴", send: "开始" },
+  debug: { placeholder: "描述失败或要查的现象，图片和文件可以直接粘贴", send: "开始调试" },
 };
 
 const canSend = computed(
@@ -111,6 +115,45 @@ function pickFile(rel: string): void {
   mentions.value = [];
 }
 
+function pastedFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const found: File[] = [];
+  for (const file of data.files) found.push(file);
+  if (found.length > 0) return found;
+  for (const item of data.items) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) found.push(file);
+  }
+  return found;
+}
+
+function renamePaste(file: File): File {
+  const generic = !file.name || file.name === "image.png" || file.name === "blob" || file.name === "untitled";
+  if (!generic) return file;
+  const type = file.type || "application/octet-stream";
+  const ext =
+    type === "image/jpeg" ? "jpg" : type === "image/gif" ? "gif" : type === "image/webp" ? "webp" : type.startsWith("image/") ? "png" : "bin";
+  const stamp = new Date().toISOString().replace(/\D/g, "").slice(8, 14);
+  const name = type.startsWith("image/") ? `粘贴图片-${stamp}.${ext}` : `粘贴文件-${stamp}.${ext}`;
+  return new File([file], name, { type });
+}
+
+async function onPaste(event: ClipboardEvent): Promise<void> {
+  const files = pastedFiles(event.clipboardData).map(renamePaste);
+  if (files.length === 0) return;
+  event.preventDefault();
+  notice.value = "";
+  for (const file of files) {
+    try {
+      await store.attach(file);
+    } catch (caught) {
+      notice.value = caught instanceof ApiError ? caught.message : "文件无效";
+      break;
+    }
+  }
+}
+
 async function onPick(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -141,7 +184,15 @@ function modeLabel(mode: ChatMode | undefined): string {
   if (mode === "plan") return "计划";
   if (mode === "ask") return "提问";
   if (mode === "review") return "审查";
+  if (mode === "goal") return "目标";
+  if (mode === "debug") return "调试";
   return "";
+}
+
+function lineMark(kind: "add" | "del" | "ctx"): string {
+  if (kind === "add") return "+";
+  if (kind === "del") return "-";
+  return " ";
 }
 </script>
 
@@ -163,8 +214,21 @@ function modeLabel(mode: ChatMode | undefined): string {
           <div class="tool-title">{{ toolTitle(tool.status) }}</div>
           <div class="tool-sub">{{ toolSubtitle(tool) }}</div>
         </div>
-        <div v-for="(file, index) in item.files" :key="`${file.op}-${file.path}-${index}`" class="file">
-          {{ fileLabel(file.op) }} {{ file.path }}
+        <div v-for="(file, index) in item.files" :key="`${file.op}-${file.path}-${index}`" class="diff" :class="file.op">
+          <div class="diff-head">
+            <span class="pill" :class="file.op">{{ fileLabel(file.op) }}</span>
+            <span class="diff-path">{{ file.path }}</span>
+            <span class="diff-stat">
+              <span v-if="file.added" class="add">+{{ file.added }}</span>
+              <span v-if="file.removed" class="del">−{{ file.removed }}</span>
+            </span>
+          </div>
+          <div v-if="file.lines.length" class="diff-body">
+            <div v-for="(line, lineIndex) in file.lines" :key="lineIndex" class="diff-line" :class="line.kind">
+              <span class="mark">{{ lineMark(line.kind) }}</span>
+              <span class="code">{{ line.text || " " }}</span>
+            </div>
+          </div>
         </div>
       </article>
     </div>
@@ -191,7 +255,13 @@ function modeLabel(mode: ChatMode | undefined): string {
             </button>
           </span>
         </div>
-        <textarea v-model="draft" rows="2" :placeholder="modeCopy[store.mode].placeholder" @keydown="onKeydown" />
+        <textarea
+          v-model="draft"
+          rows="2"
+          :placeholder="modeCopy[store.mode].placeholder"
+          @keydown="onKeydown"
+          @paste="onPaste"
+        />
         <ul v-if="mentions.length" class="mentions">
           <li v-for="file in mentions" :key="file">
             <button type="button" class="mention" @click="pickFile(file)">{{ file }}</button>
@@ -287,12 +357,104 @@ function modeLabel(mode: ChatMode | undefined): string {
 }
 
 .tool,
-.file {
+.diff {
   margin-top: 12px;
   padding: 10px 14px;
   background: var(--bg-sidebar);
   border: 1px solid var(--bg-divider);
   border-radius: 12px;
+}
+
+.diff {
+  padding: 0;
+  overflow: hidden;
+  border-left-width: 3px;
+}
+
+.diff.create {
+  border-left-color: #3fb950;
+}
+
+.diff.delete {
+  border-left-color: #f85149;
+}
+
+.diff.modify {
+  border-left-color: #d4a017;
+}
+
+.diff-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.pill {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pill.create,
+.add {
+  color: #7ee787;
+}
+
+.pill.delete,
+.del {
+  color: #ff7b72;
+}
+
+.pill.modify {
+  color: #e3b341;
+}
+
+.diff-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text);
+}
+
+.diff-stat {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.diff-body {
+  max-height: 280px;
+  overflow: auto;
+  border-top: 1px solid var(--bg-divider);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.diff-line {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.diff-line.add {
+  background: rgba(63, 185, 80, 0.18);
+  color: #7ee787;
+}
+
+.diff-line.del {
+  background: rgba(248, 81, 73, 0.18);
+  color: #ff7b72;
+}
+
+.diff-line.ctx {
+  color: var(--text-secondary);
+}
+
+.mark {
+  width: 12px;
+  flex: none;
 }
 
 .tool {

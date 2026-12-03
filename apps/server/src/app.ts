@@ -547,7 +547,15 @@ export function createApp(options: AppOptions = {}): RunningApp {
           result: effect.result,
         });
         if (effect.file) {
-          pushEvent(session, { type: "file.changed", path: effect.file.path, op: effect.file.op });
+          const hidden = secrets();
+          pushEvent(session, {
+            type: "file.changed",
+            path: redact(effect.file.path, hidden),
+            op: effect.file.op,
+            added: effect.file.added,
+            removed: effect.file.removed,
+            lines: effect.file.lines.map((line) => ({ ...line, text: redact(line.text, hidden) })),
+          });
         }
       } else if (effect.type === "turn-finished" && !effect.ok) {
         if (current?.sessionId === session.id && !current.sawOutput) {

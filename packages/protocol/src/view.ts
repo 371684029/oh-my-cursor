@@ -76,7 +76,14 @@ export function blocksToView(blocks: Block[]): ViewItem[] {
         break;
       }
       case "file.changed": {
-        ensureAssistant().files.push({ path: event.path, op: event.op });
+        const lines = event.lines ?? [];
+        ensureAssistant().files.push({
+          path: event.path,
+          op: event.op,
+          added: event.added ?? lines.filter((line) => line.kind === "add").length,
+          removed: event.removed ?? lines.filter((line) => line.kind === "del").length,
+          lines,
+        });
         break;
       }
       case "session.error": {

@@ -23,7 +23,7 @@ describe("blocksToView", () => {
     expect(view.map((item) => item.role)).toEqual(["user", "assistant", "error"]);
     expect(view[1]?.text).toBe("你好");
     expect(view[1]?.tools[0]).toMatchObject({ name: "读取文件", status: "done" });
-    expect(view[1]?.files).toEqual([{ path: "README.md", op: "modify" }]);
+    expect(view[1]?.files).toEqual([{ path: "README.md", op: "modify", added: 0, removed: 0, lines: [] }]);
     expect(view[2]?.text).toBe("运行失败");
   });
 

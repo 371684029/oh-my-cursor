@@ -1,3 +1,4 @@
+import { fileChangeFromTool, type FileDiff } from "./diff.js";
 import type { LogKind } from "./types.js";
 
 export type CliEffect =
@@ -10,7 +11,7 @@ export type CliEffect =
       name: string;
       ok: boolean;
       result: unknown;
-      file?: { path: string; op: "create" | "modify" | "delete" };
+      file?: FileDiff;
     }
   | { type: "turn-finished"; ok: boolean };
 
@@ -57,7 +58,7 @@ function describeTool(toolCall: unknown): {
   args: unknown;
   ok?: boolean;
   result: unknown;
-  file?: { path: string; op: "create" | "modify" | "delete" };
+  file?: FileDiff;
 } {
   if (!toolCall || typeof toolCall !== "object") {
     return { name: "工具", args: {}, result: toolCall };
@@ -84,18 +85,7 @@ function describeTool(toolCall: unknown): {
     if ("success" in result) ok = true;
     else if ("error" in result || "failure" in result) ok = false;
   }
-  const pathValue =
-    result && typeof result === "object" && "success" in result
-      ? (result as { success?: { path?: unknown } }).success?.path
-      : undefined;
-  const argPath =
-    args && typeof args === "object" && "path" in args ? (args as { path?: unknown }).path : undefined;
-  const filePath = typeof pathValue === "string" ? pathValue : typeof argPath === "string" ? argPath : "";
-  let file: { path: string; op: "create" | "modify" | "delete" } | undefined;
-  if (filePath) {
-    if (key === "deleteToolCall") file = { path: filePath, op: "delete" };
-    else if (key === "writeToolCall" || key === "editToolCall") file = { path: filePath, op: "modify" };
-  }
+  const file = fileChangeFromTool(key, args, result);
   return {
     name: TOOL_LABELS[key] ?? key,
     args,

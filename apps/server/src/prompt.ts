@@ -41,6 +41,16 @@ export function composePrompt(input: {
       .filter(Boolean)
       .join("\n\n");
   }
+  if (input.mode === "goal") {
+    return [`/goal ${text || "完成当前仓库里还没做完的事"}`, "做到可以核对的结果再停，不要只给计划。", attached]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  if (input.mode === "debug") {
+    return [`/debug ${text || "找出当前失败的原因"}`, "先确认怎么复现，再加最少的日志定位。", attached]
+      .filter(Boolean)
+      .join("\n\n");
+  }
   return ["请审查代码，只列出问题、原因和建议，不要改文件。", workspaceStatus(input.workspace), text, attached]
     .filter(Boolean)
     .join("\n\n");

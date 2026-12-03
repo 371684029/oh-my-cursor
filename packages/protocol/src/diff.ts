@@ -1,0 +1,133 @@
+export interface DiffLine {
+  kind: "add" | "del" | "ctx";
+  text: string;
+}
+
+export interface FileDiff {
+  path: string;
+  op: "create" | "modify" | "delete";
+  added: number;
+  removed: number;
+  lines: DiffLine[];
+}
+
+const MAX_LINES = 200;
+const DIFF_KEYS = ["diffString", "diff", "unifiedDiff", "patch"];
+const BEFORE_KEYS = ["old_string", "oldString", "original", "before"];
+const AFTER_KEYS = ["new_string", "newString", "contents", "content", "after", "fileText"];
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function textField(record: Record<string, unknown> | null, keys: string[]): string {
+  if (!record) return "";
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  return "";
+}
+
+function numberField(record: Record<string, unknown> | null, keys: string[]): number {
+  if (!record) return 0;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  }
+  return 0;
+}
+
+export function parseUnifiedDiff(raw: string): DiffLine[] {
+  const lines: DiffLine[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (
+      line.startsWith("@@") ||
+      line.startsWith("---") ||
+      line.startsWith("+++") ||
+      line.startsWith("diff ") ||
+      line.startsWith("index ") ||
+      line.startsWith("\\")
+    ) {
+      continue;
+    }
+    if (line.startsWith("+")) lines.push({ kind: "add", text: line.slice(1) });
+    else if (line.startsWith("-")) lines.push({ kind: "del", text: line.slice(1) });
+    else if (line.startsWith(" ")) lines.push({ kind: "ctx", text: line.slice(1) });
+    if (lines.length >= MAX_LINES) break;
+  }
+  return lines;
+}
+
+export function diffTexts(before: string, after: string): DiffLine[] {
+  const left = before.split(/\r?\n/).slice(0, 400);
+  const right = after.split(/\r?\n/).slice(0, 400);
+  const n = left.length;
+  const m = right.length;
+  const scores: number[][] = Array.from({ length: n + 1 }, () => Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      scores[i][j] = left[i] === right[j] ? scores[i + 1][j + 1] + 1 : Math.max(scores[i + 1][j], scores[i][j + 1]);
+    }
+  }
+  const lines: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m && lines.length < MAX_LINES) {
+    if (left[i] === right[j]) {
+      lines.push({ kind: "ctx", text: left[i] ?? "" });
+      i += 1;
+      j += 1;
+    } else if (scores[i + 1][j] >= scores[i][j + 1]) {
+      lines.push({ kind: "del", text: left[i] ?? "" });
+      i += 1;
+    } else {
+      lines.push({ kind: "add", text: right[j] ?? "" });
+      j += 1;
+    }
+  }
+  while (i < n && lines.length < MAX_LINES) {
+    lines.push({ kind: "del", text: left[i] ?? "" });
+    i += 1;
+  }
+  while (j < m && lines.length < MAX_LINES) {
+    lines.push({ kind: "add", text: right[j] ?? "" });
+    j += 1;
+  }
+  return lines;
+}
+
+function withCounts(path: string, op: FileDiff["op"], lines: DiffLine[], added: number, removed: number): FileDiff {
+  const countedAdded = lines.filter((line) => line.kind === "add").length;
+  const countedRemoved = lines.filter((line) => line.kind === "del").length;
+  return {
+    path,
+    op,
+    added: lines.length > 0 ? countedAdded : added,
+    removed: lines.length > 0 ? countedRemoved : removed,
+    lines,
+  };
+}
+
+export function fileChangeFromTool(key: string, args: unknown, result: unknown): FileDiff | undefined {
+  if (key !== "writeToolCall" && key !== "editToolCall" && key !== "deleteToolCall") return undefined;
+  const argRecord = asRecord(args);
+  const resultRecord = asRecord(result);
+  const success = asRecord(resultRecord?.success);
+  const pathValue = textField(success, ["path"]) || textField(argRecord, ["path"]);
+  if (!pathValue) return undefined;
+  const diffText = textField(success, DIFF_KEYS) || textField(argRecord, DIFF_KEYS) || textField(resultRecord, DIFF_KEYS);
+  const before = textField(argRecord, BEFORE_KEYS) || textField(success, BEFORE_KEYS);
+  const after = textField(argRecord, AFTER_KEYS) || textField(success, AFTER_KEYS);
+  let lines: DiffLine[] = [];
+  if (diffText) lines = parseUnifiedDiff(diffText);
+  else if (before || after) lines = diffTexts(before, after);
+  const added = numberField(success, ["linesAdded", "linesCreated"]);
+  const removed = numberField(success, ["linesRemoved", "linesDeleted"]);
+  if (key === "deleteToolCall") return withCounts(pathValue, "delete", lines, added, removed || (lines.length === 0 ? 0 : 0));
+  if (key === "writeToolCall") {
+    const op = lines.some((line) => line.kind === "del") ? "modify" : lines.some((line) => line.kind === "add") ? "create" : "modify";
+    return withCounts(pathValue, op, lines, added, removed);
+  }
+  return withCounts(pathValue, "modify", lines, added, removed);
+}

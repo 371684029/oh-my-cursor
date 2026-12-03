@@ -12,6 +12,15 @@ describe("composePrompt", () => {
     expect(prompt).toContain("改登录");
   });
 
+  it("starts a goal and a debug turn with the slash command", () => {
+    expect(composePrompt({ text: "把登录改成中文", mode: "goal", attachments: [], workspace: "/tmp" })).toContain(
+      "/goal 把登录改成中文",
+    );
+    expect(composePrompt({ text: "按钮点了没反应", mode: "debug", attachments: [], workspace: "/tmp" })).toContain(
+      "/debug 按钮点了没反应",
+    );
+  });
+
   it("puts review instructions and file paths in the prompt", () => {
     const prompt = composePrompt({
       text: "",
