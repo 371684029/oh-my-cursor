@@ -2,6 +2,10 @@
 
 本机自托管的中文对话壳。浏览器里是深色对话页，没有编辑器。左侧可以点开以前的对话。网关只听 `127.0.0.1`，在本机启动 Cursor 命令行。
 
+![界面](./docs/color-refresh-desktop.gif)
+
+[界面录像](./docs/color-refresh-desktop.webm)
+
 ## 跑起来
 
 需要 Node.js 20 或更高版本，以及 pnpm。命令行程序默认是 `agent`，可以用 `CURSOR_CLI_BIN` 换成别的路径。
