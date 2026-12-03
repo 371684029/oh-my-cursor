@@ -1,0 +1,9 @@
+# Local exploration clones (not vendored)
+oh-my-llm/
+omx-cursor/
+
+# Dependencies / build (future)
+node_modules/
+dist/
+.env
+.env.*
