@@ -311,10 +311,10 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
       </article>
     </div>
     <div class="dock">
-      <p v-if="store.usageLine" class="usage dock-usage">{{ store.usageLine }}</p>
       <p v-if="store.othersRunning" class="usage dock-usage">另有 {{ store.othersRunning }} 个会话正在改这个仓库</p>
       <button v-if="canBuild" type="button" class="ghost build" @click="buildPlan()">按此执行</button>
       <form class="composer" @submit.prevent="submit">
+        <p v-if="store.usageLine" class="usage meter">{{ store.usageLine }}</p>
         <div class="mode-row" role="tablist" aria-label="对话模式">
           <button
             v-for="item in modes"
@@ -572,9 +572,11 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
   font-size: 12px;
 }
 
-.dock-usage {
-  width: min(760px, 100%);
-  margin: 0 auto 6px;
+.meter {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  letter-spacing: 0.01em;
 }
 
 .model-inline {

@@ -2,7 +2,9 @@ import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import {
   blocksToView,
+  contextLimit,
   formatContextShare,
+  formatTokenCount,
   formatUsageBrief,
   type AgentEvent,
   type AttachmentMeta,
@@ -327,9 +329,14 @@ export const useSessionStore = defineStore("session", () => {
 
   const usageLine = computed(() => {
     const parts: string[] = [];
-    if (usageTotals.value) parts.push(`累计 ${formatUsageBrief(usageTotals.value)}`);
-    const share = formatContextShare(config.value?.model ?? "", lastUsage.value?.inputTokens ?? 0);
-    if (share) parts.push(`约占 ${share}（近似）`);
+    if (usageTotals.value) parts.push(`用量 ${formatUsageBrief(usageTotals.value)}`);
+    const input = lastUsage.value?.inputTokens ?? 0;
+    const limit = contextLimit(config.value?.model ?? "");
+    const share = formatContextShare(config.value?.model ?? "", input);
+    if (limit && input > 0 && share) {
+      const size = limit % 10_000 === 0 ? `${limit / 10_000}万` : formatTokenCount(limit);
+      parts.push(`窗口 ${formatTokenCount(input)} / ${size}（${share}，近似）`);
+    }
     return parts.join(" · ");
   });
   const othersRunning = computed(
