@@ -121,12 +121,15 @@ function onTitleKeydown(event: KeyboardEvent): void {
         >
           {{ store.title }}
         </button>
-        <button type="button" class="ghost" @click="store.copyTranscript()">复制对话</button>
-        <button type="button" class="ghost" @click="store.exportSessionJson()">导出 JSON</button>
-        <router-link class="ghost" to="/logs">
+        <a
+          class="ghost logs-link"
+          :href="store.sessionId ? `/logs/${store.sessionId}` : '/logs'"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           <ScrollText :size="16" aria-hidden="true" />
           日志
-        </router-link>
+        </a>
         <button type="button" class="ghost" @click="store.settingsOpen = true">
           <Settings :size="16" aria-hidden="true" />
           设置

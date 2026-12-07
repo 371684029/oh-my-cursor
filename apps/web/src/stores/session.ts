@@ -34,6 +34,7 @@ import {
   uploadAttachment,
 } from "../api";
 import { rememberModel } from "../recentModels";
+import { downloadSessionJson, transcriptFromBlocks } from "../transcript";
 
 const STORAGE_KEY = "oh-my-cursor-session";
 
@@ -318,32 +319,6 @@ export const useSessionStore = defineStore("session", () => {
     await renameSession(sessionId.value, next);
   }
 
-  function transcriptText(): string {
-    return view.value
-      .map((item) => {
-        const role = item.role === "user" ? "用户" : item.role === "assistant" ? "助手" : "错误";
-        const body = item.text || item.files.map((file) => `${file.op} ${file.path}`).join("\n");
-        return `【${role}】\n${body}`;
-      })
-      .join("\n\n");
-  }
-
-  async function copyTranscript(): Promise<void> {
-    await navigator.clipboard.writeText(transcriptText());
-  }
-
-  async function exportSessionJson(): Promise<void> {
-    if (!sessionId.value) return;
-    const session = await getSession(sessionId.value);
-    const blob = new Blob([JSON.stringify(session, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `oh-my-cursor-${session.id}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
   const usageLine = computed(() => {
     const parts: string[] = [];
     if (usageTotals.value) parts.push(`用量 ${formatUsageBrief(usageTotals.value)}`);
@@ -393,7 +368,5 @@ export const useSessionStore = defineStore("session", () => {
     saveModel,
     renameTitle,
     renameSession,
-    copyTranscript,
-    exportSessionJson,
   };
 });
