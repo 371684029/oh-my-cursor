@@ -75,9 +75,32 @@ textarea:focus-visible {
   align-items: center;
   gap: 8px;
   padding: 0 18px;
+  overflow-x: auto;
   background: rgba(7, 12, 22, 0.72);
   border-bottom: 1px solid var(--bg-divider);
   backdrop-filter: blur(16px);
+}
+
+.top-brand {
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+}
+
+.mark {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: block;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
 }
 
 .ghost,
@@ -98,7 +121,8 @@ textarea:focus-visible {
   color: var(--text);
 }
 
-.ghost:hover:not(:disabled) {
+.ghost:hover:not(:disabled),
+a.ghost:hover {
   background: var(--bg-hover);
 }
 
@@ -163,7 +187,6 @@ button.title:disabled {
   align-items: center;
   gap: 8px;
   color: var(--text-muted);
-  margin-left: 12px;
 }
 
 .dot {
@@ -197,11 +220,28 @@ button.title:disabled {
   overflow: auto;
 }
 
-.repo {
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0 8px 8px;
+  min-width: 0;
+}
+
+.product {
+  min-width: 0;
   color: var(--accent-strong);
   font-weight: 600;
   letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo {
+  margin: -4px 8px 8px 38px;
+  color: var(--text-muted);
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -340,6 +380,14 @@ button.title:disabled {
   .topbar {
     padding: 0 12px;
     gap: 2px;
+  }
+
+  .top-actions {
+    gap: 2px;
+  }
+
+  .top-brand .product {
+    display: none;
   }
 
   .ghost,

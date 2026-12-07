@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { LogEntry, LogKind, LogSummary } from "@oh-my-cursor/protocol";
-import { getLog, listLogs } from "../api";
+import { getLog, getSession, listLogs } from "../api";
+import { downloadSessionJson, transcriptFromBlocks } from "../transcript";
 
 const route = useRoute();
 const router = useRouter();
@@ -68,6 +69,32 @@ function choose(id: string): void {
   void router.push(`/logs/${id}`);
 }
 
+const sessionNotice = ref("");
+
+async function copyTranscript(): Promise<void> {
+  sessionNotice.value = "";
+  if (!selectedId.value) return;
+  try {
+    const session = await getSession(selectedId.value);
+    await navigator.clipboard.writeText(transcriptFromBlocks(session.blocks));
+    sessionNotice.value = "已复制对话文本";
+  } catch {
+    sessionNotice.value = "复制失败";
+  }
+}
+
+async function exportJson(): Promise<void> {
+  sessionNotice.value = "";
+  if (!selectedId.value) return;
+  try {
+    const session = await getSession(selectedId.value);
+    downloadSessionJson(session);
+    sessionNotice.value = "已导出 JSON";
+  } catch {
+    sessionNotice.value = "导出失败";
+  }
+}
+
 let timer = 0;
 onMounted(() => {
   void load();
@@ -89,22 +116,32 @@ watch([selectedId, kind], () => void load());
         :class="{ active: run.id === selectedId }"
         @click="choose(run.id)"
       >
-        <span>{{ formatTime(run.time) }}</span>
-        <span class="run-status">{{ run.status }}</span>
+        <span class="run-meta">
+          <span>{{ formatTime(run.time) }}</span>
+          <span class="run-status">{{ run.status }}</span>
+        </span>
+        <span class="run-id" :title="run.id">{{ run.id }}</span>
       </button>
     </aside>
     <div class="records">
       <div class="filters">
-        <button
-          v-for="filter in filters"
-          :key="filter.label"
-          type="button"
-          class="ghost"
-          :class="{ active: kind === filter.id }"
-          @click="kind = filter.id"
-        >
-          {{ filter.label }}
-        </button>
+        <div class="filter-tabs">
+          <button
+            v-for="filter in filters"
+            :key="filter.label"
+            type="button"
+            class="ghost"
+            :class="{ active: kind === filter.id }"
+            @click="kind = filter.id"
+          >
+            {{ filter.label }}
+          </button>
+        </div>
+        <div class="session-actions">
+          <button type="button" class="ghost" :disabled="!selectedId" @click="copyTranscript()">复制对话</button>
+          <button type="button" class="ghost" :disabled="!selectedId" @click="exportJson()">导出 JSON</button>
+          <span v-if="sessionNotice" class="notice">{{ sessionNotice }}</span>
+        </div>
       </div>
       <div ref="pane" class="entries">
         <p v-if="entries.length === 0" class="empty">暂无日志</p>
@@ -129,7 +166,7 @@ watch([selectedId, kind], () => void load());
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
 }
 
 .runs,
@@ -146,12 +183,28 @@ watch([selectedId, kind], () => void load());
   width: 100%;
   min-height: 44px;
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   padding: 10px 16px;
   background: transparent;
   border: 0;
   text-align: left;
+  color: inherit;
+}
+
+.run-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  word-break: break-all;
 }
 
 .run:hover {
@@ -172,9 +225,29 @@ watch([selectedId, kind], () => void load());
 .filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--bg-divider);
+}
+
+.filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-actions .notice {
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 .filters .ghost.active {

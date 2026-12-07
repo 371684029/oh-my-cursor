@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DiffLine } from "./diff.js";
+import type { DiffLine, FileDiff } from "./diff.js";
 import type { TokenUsage } from "./usage.js";
 
 export type AgentEvent =
@@ -59,12 +59,34 @@ export interface HealthResponse {
   ok: boolean;
   keyConfigured: boolean;
   keyCount: number;
+  providerConfigured: boolean;
   cliAvailable: boolean;
   workspaceValid: boolean;
   busy: boolean;
   runningSessionId?: string;
   runningSessionIds: string[];
   message: string;
+}
+
+export type ProviderApiBackend = "chat_completions" | "messages" | "responses";
+
+export interface ProviderResponse {
+  enabled: boolean;
+  configured: boolean;
+  baseUrl: string;
+  modelId: string;
+  apiBackend: ProviderApiBackend;
+  logicalName: string;
+  keyHint: string;
+  grokConfigPath: string;
+  managedInGrok: boolean;
+  setAsDefault: boolean;
+  grokDefaultApplied: boolean;
+}
+
+export interface GrokConfigResponse {
+  path: string;
+  content: string;
 }
 
 export interface KeyHint {
@@ -100,6 +122,17 @@ export interface LogSummary {
 export interface LogResponse {
   id: string;
   entries: LogEntry[];
+}
+
+export interface DiffBranchResponse {
+  baseLabel: string;
+  files: FileDiff[];
+}
+
+export interface DiffSessionResponse {
+  sessionId: string;
+  title: string;
+  files: FileDiff[];
 }
 
 export interface ViewTool {
@@ -155,6 +188,20 @@ export const sessionTitleBodySchema = z.object({
   title: z.string().trim().min(1, "标题不能为空").max(80, "标题过长"),
 });
 
+export const planPatchSchema = z
+  .object({
+    title: z.string().trim().min(1, "标题不能为空").max(80, "标题过长").optional(),
+    body: z.string().max(100_000, "正文过长").optional(),
+    status: z.literal("discarded").optional(),
+  })
+  .refine((value) => value.title !== undefined || value.body !== undefined || value.status !== undefined, {
+    message: "没有要修改的内容",
+  });
+
+export const terminalBodySchema = z.object({
+  command: z.string().trim().min(1, "请输入命令").max(4000, "命令过长"),
+});
+
 export const keyBodySchema = z.object({
   token: z
     .string()
@@ -162,4 +209,19 @@ export const keyBodySchema = z.object({
     .min(20)
     .max(500)
     .regex(/^\S+$/),
+});
+
+export const providerApiBackendSchema = z.enum(["chat_completions", "messages", "responses"]);
+
+export const providerBodySchema = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.string().trim().max(2048),
+  modelId: z.string().trim().max(200),
+  apiBackend: providerApiBackendSchema.optional().default("chat_completions"),
+  setAsDefault: z.boolean().optional().default(false),
+  token: z.string().trim().max(500).optional(),
+});
+
+export const grokConfigBodySchema = z.object({
+  content: z.string().max(200_000),
 });

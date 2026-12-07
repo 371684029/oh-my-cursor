@@ -10,18 +10,30 @@ import {
   emptyUsage,
   interpretCliLine,
   keyBodySchema,
+  grokConfigBodySchema,
+  executePlanPrompt,
+  lastTurn,
   messageBodySchema,
+  planPatchSchema,
+  providerBodySchema,
   sessionTitleBodySchema,
+  terminalBodySchema,
   type AgentEvent,
   type AttachmentMeta,
   type ChatMode,
+  sessionDiffFiles,
   type ConfigResponse,
   type LogEntry,
   type LogKind,
   type SessionResponse,
 } from "@oh-my-cursor/protocol";
+import { branchDiffFiles } from "./gitDiff.js";
 import { attachmentStore } from "./attachments.js";
 import { listWorkspaceFiles } from "./files.js";
+import { grokConfigPath, PROVIDER_ENV_KEY, PROVIDER_LOGICAL_NAME, readGrokConfigFile, writeGrokConfigFile } from "./grokConfig.js";
+import { planStore } from "./plans.js";
+import { providerStore } from "./provider.js";
+import { runWorkspaceCommand } from "./terminal.js";
 import { hintOf, isAuthFailure, KeyPool, type PoolKey } from "./keys.js";
 import { composePrompt } from "./prompt.js";
 import { redact } from "./redact.js";
@@ -46,6 +58,7 @@ interface Attempt {
   sawOutput: boolean;
   failureText: string;
   keyId: string;
+  planId?: string;
 }
 
 export interface AppOptions {
@@ -72,7 +85,9 @@ export function createApp(options: AppOptions = {}): RunningApp {
   const sessions = sessionStore(home);
   const logs = logStore(home);
   const pool = new KeyPool(home);
+  const providers = providerStore(home);
   const attachments = attachmentStore(home);
+  const plans = planStore(home);
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   const app = express();
   const server = createServer(app);
@@ -84,7 +99,17 @@ export function createApp(options: AppOptions = {}): RunningApp {
 
   app.use(express.json({ limit: "1mb" }));
 
-  const secrets = () => pool.secrets();
+  const secrets = () => [...pool.secrets(), ...providers.secrets()];
+
+  function runKeys(): PoolKey[] {
+    const keys = pool.order();
+    if (keys.length > 0) return keys;
+    const stored = providers.read();
+    if (providers.isRunnable(stored)) {
+      return [{ id: "provider-local", secret: stored.secret, source: "local" }];
+    }
+    return [];
+  }
 
   function stamp(entry: Omit<LogEntry, "time">): LogEntry {
     return { time: new Date().toISOString(), ...redact(entry, secrets()) };
@@ -118,10 +143,16 @@ export function createApp(options: AppOptions = {}): RunningApp {
     return { ...config, keys: pool.hints() };
   }
 
-  function childEnv(secret: string): NodeJS.ProcessEnv {
+  function childEnv(key: PoolKey): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
-    env.CURSOR_API_KEY = secret;
-    delete env.CURSOR_API_KEYS;
+    if (key.id === "provider-local") {
+      env[PROVIDER_ENV_KEY] = key.secret;
+      delete env.CURSOR_API_KEY;
+      delete env.CURSOR_API_KEYS;
+    } else {
+      env.CURSOR_API_KEY = key.secret;
+      delete env.CURSOR_API_KEYS;
+    }
     return env;
   }
 
@@ -134,19 +165,23 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const command = resolveCommand(config.cursorBin);
     const keyCount = pool.list().length;
     const keyConfigured = keyCount > 0;
+    const providerConfigured = providers.isRunnable();
+    const authReady = keyConfigured || providerConfigured;
     const cliAvailable = commandExists(command.cmd);
     const workspaceValid = Boolean(config.workspaceRoot && validateWorkspace(config.workspaceRoot));
     const ids = [...runs.keys()];
     const busy = ids.length > 0;
     let message = "已连接";
-    if (!keyConfigured) message = "未配置密钥";
+    if (!authReady) message = "未配置密钥或第三方推理";
     else if (!workspaceValid) message = "仓库路径无效";
     else if (!cliAvailable) message = "命令行不可用";
     else if (busy) message = ids.length === 1 ? "1 个会话正在运行" : `${ids.length} 个会话正在运行`;
+    else if (providerConfigured && !keyConfigured) message = "已连接（第三方推理）";
     res.json({
-      ok: keyConfigured && cliAvailable && workspaceValid,
+      ok: authReady && cliAvailable && workspaceValid,
       keyConfigured,
       keyCount,
+      providerConfigured,
       cliAvailable,
       workspaceValid,
       busy,
@@ -185,6 +220,79 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const config = { workspaceRoot, cursorBin, model, approval: "force" as const };
     configs.write(config);
     res.json(published(config));
+  });
+
+  app.get("/api/provider", (_req, res) => {
+    res.json(providers.publish());
+  });
+
+  app.put("/api/provider", (req, res) => {
+    const parsed = providerBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: "第三方配置无效" });
+      return;
+    }
+    const data = parsed.data;
+    if (data.enabled) {
+      try {
+        const probe = new URL(data.baseUrl);
+        if (!/^https?:$/i.test(probe.protocol)) {
+          sendJson(res, 400, { message: "接口地址无效" });
+          return;
+        }
+      } catch {
+        sendJson(res, 400, { message: "接口地址无效" });
+        return;
+      }
+      if (!data.modelId.trim()) {
+        sendJson(res, 400, { message: "请填写模型 ID" });
+        return;
+      }
+    }
+    try {
+      providers.save({
+        enabled: data.enabled,
+        baseUrl: data.baseUrl,
+        modelId: data.modelId,
+        apiBackend: data.apiBackend,
+        setAsDefault: data.setAsDefault,
+        token: data.token,
+      });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      if (code === "invalid_secret") {
+        sendJson(res, 400, { message: "请填写 API 密钥" });
+        return;
+      }
+      sendJson(res, 400, { message: "第三方配置无效" });
+      return;
+    }
+    if (data.enabled) {
+      const current = configs.read();
+      const fromEnv = (process.env.CURSOR_CLI_BIN ?? "").trim();
+      const cursorBin = current.cursorBin.trim() || fromEnv || "grok";
+      const model = current.model.trim() || PROVIDER_LOGICAL_NAME;
+      configs.write({ ...current, cursorBin, model, approval: "force" });
+    }
+    res.json(providers.publish());
+  });
+
+  app.get("/api/grok-config", (_req, res) => {
+    res.json({ path: grokConfigPath(), content: readGrokConfigFile() });
+  });
+
+  app.put("/api/grok-config", (req, res) => {
+    const parsed = grokConfigBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: "配置文件无效" });
+      return;
+    }
+    if (secrets().some((secret) => parsed.data.content.includes(secret))) {
+      sendJson(res, 400, { message: "请勿把密钥写进配置文件" });
+      return;
+    }
+    writeGrokConfigFile(parsed.data.content);
+    res.json({ path: grokConfigPath(), content: readGrokConfigFile() });
   });
 
   app.post("/api/keys", (req, res) => {
@@ -348,9 +456,9 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 400, { message: invalidMode ? "模式无效" : "请输入内容" });
       return;
     }
-    const keys = pool.order();
+    const keys = runKeys();
     if (keys.length === 0) {
-      sendJson(res, 400, { message: "未配置密钥" });
+      sendJson(res, 400, { message: "未配置密钥或第三方推理" });
       return;
     }
     if (runs.has(req.params.id)) {
@@ -412,6 +520,111 @@ export function createApp(options: AppOptions = {}): RunningApp {
     res.json({ ok: true, sessionId: session.id });
   });
 
+  app.get("/api/plans", (req, res) => {
+    const sessionId = typeof req.query.sessionId === "string" ? req.query.sessionId : "";
+    res.json(plans.list(sessionId || undefined));
+  });
+
+  app.get("/api/plans/:id", (req, res) => {
+    const plan = plans.read(req.params.id);
+    if (!plan) {
+      sendJson(res, 404, { message: "找不到计划" });
+      return;
+    }
+    res.json(redact(plan, secrets()));
+  });
+
+  app.patch("/api/plans/:id", (req, res) => {
+    const plan = plans.read(req.params.id);
+    if (!plan) {
+      sendJson(res, 404, { message: "找不到计划" });
+      return;
+    }
+    if (plan.status !== "draft") {
+      sendJson(res, 409, { message: "这份计划不能修改" });
+      return;
+    }
+    const parsed = planPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "没有要修改的内容" });
+      return;
+    }
+    const next = {
+      ...plan,
+      title: parsed.data.title ?? plan.title,
+      body: parsed.data.body !== undefined ? redact(parsed.data.body, secrets()) : plan.body,
+      status: parsed.data.status ?? plan.status,
+      updatedAt: new Date().toISOString(),
+    };
+    plans.write(next);
+    res.json(next);
+  });
+
+  app.post("/api/plans/:id/execute", (req, res) => {
+    const plan = plans.read(req.params.id);
+    if (!plan) {
+      sendJson(res, 404, { message: "找不到计划" });
+      return;
+    }
+    if (plan.status !== "draft") {
+      sendJson(res, 409, { message: "这份计划不能执行" });
+      return;
+    }
+    if (runs.has(plan.sessionId)) {
+      sendJson(res, 409, { message: "这个会话已有任务在运行" });
+      return;
+    }
+    const session = sessions.read(plan.sessionId);
+    if (!session) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    const keys = runKeys();
+    if (keys.length === 0) {
+      sendJson(res, 400, { message: "未配置密钥或第三方推理" });
+      return;
+    }
+    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    if (!workspace) {
+      sendJson(res, 400, { message: "仓库路径无效" });
+      return;
+    }
+    const command = resolveCommand(configs.read().cursorBin);
+    if (!commandExists(command.cmd)) {
+      sendJson(res, 400, { message: "命令行不可用" });
+      return;
+    }
+    const text = redact(executePlanPrompt(plan), secrets());
+    plans.mark(plan.id, "running");
+    session.blocks.push({ kind: "user", text, mode: "agent", attachments: [] });
+    session.cwd = workspace;
+    session.status = "running";
+    save(session);
+    logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text, mode: "agent", planId: plan.id } }));
+    pushEvent(session, { type: "session.started", sessionId: session.id, cwd: workspace }, {
+      kind: "system",
+      summary: "开始启动",
+      raw: { cwd: workspace, mode: "agent", planId: plan.id },
+    });
+    beginRun(session, text, session.cliSessionId, keys, 0, "agent", plan.id);
+    res.json({ ok: true, sessionId: session.id });
+  });
+
+  app.post("/api/terminal", async (req, res) => {
+    const parsed = terminalBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "请输入命令" });
+      return;
+    }
+    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    if (!workspace) {
+      sendJson(res, 400, { message: "仓库路径无效" });
+      return;
+    }
+    const result = await runWorkspaceCommand(workspace, parsed.data.command);
+    res.json(result);
+  });
+
   app.post("/api/sessions/:id/stop", (req, res) => {
     if (!isSessionId(req.params.id) || !sessions.read(req.params.id)) {
       sendJson(res, 404, { message: "找不到会话" });
@@ -426,6 +639,33 @@ export function createApp(options: AppOptions = {}): RunningApp {
     attempt.stopped = true;
     attempt.child.kill("SIGTERM");
     res.json({ ok: true });
+  });
+
+  app.get("/api/diff/branch", (_req, res) => {
+    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    if (!workspace) {
+      sendJson(res, 400, { message: "仓库路径无效" });
+      return;
+    }
+    const { baseLabel, files } = branchDiffFiles(workspace);
+    res.json({ baseLabel, files });
+  });
+
+  app.get("/api/diff/session/:id", (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    const session = sessions.read(req.params.id);
+    if (!session) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    res.json({
+      sessionId: session.id,
+      title: session.title,
+      files: sessionDiffFiles(session.blocks),
+    });
   });
 
   app.get("/api/logs", (_req, res) => {
@@ -493,17 +733,19 @@ export function createApp(options: AppOptions = {}): RunningApp {
     keys: PoolKey[],
     offset: number,
     mode: ChatMode,
+    planId?: string,
   ): void {
     const key = keys[offset];
     if (!key) {
       runs.delete(session.id);
+      if (planId) plans.mark(planId, "draft");
       finish(session.id, 1, "密钥不可用");
       return;
     }
     const config = configs.read();
     const command = resolveCommand(config.cursorBin);
     const args = agentArgs(command.prefix, text, config.model, resumeId, mode);
-    const env = childEnv(key.secret);
+    const env = childEnv(key);
     const attempt: Attempt = {
       id: ++attemptSeq,
       sessionId: session.id,
@@ -513,13 +755,14 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sawOutput: false,
       failureText: "",
       keyId: key.id,
+      planId,
     };
     runs.set(session.id, attempt);
     spawns.push({
       cmd: command.cmd,
       args,
       cwd: session.cwd,
-      envHasKey: Boolean(env.CURSOR_API_KEY),
+      envHasKey: Boolean(env.CURSOR_API_KEY || env[PROVIDER_ENV_KEY]),
       keyHint: hintOf(key.secret),
       envHasPool: Boolean(env.CURSOR_API_KEYS),
     });
@@ -549,13 +792,29 @@ export function createApp(options: AppOptions = {}): RunningApp {
             raw: {},
           });
         },
-        onClose: (code) => settle(attempt.id, session.id, text, resumeId, keys, offset, code, mode),
+        onClose: (code) => settle(attempt.id, session.id, text, resumeId, keys, offset, code, mode, planId),
       });
     } catch {
       attempt.spawnFailed = true;
       runs.delete(session.id);
+      if (planId) plans.mark(planId, "draft");
       finish(session.id, 1, "启动失败", "spawn");
     }
+  }
+
+  function syncPlan(sessionId: string, code: number, mode: ChatMode, planId: string | undefined, stopped: boolean, spawnFailed: boolean): void {
+    const ok = code === 0 && !stopped && !spawnFailed;
+    if (planId) {
+      plans.mark(planId, ok ? "done" : "draft");
+      return;
+    }
+    if (mode !== "plan" || !ok) return;
+    const session = sessions.read(sessionId);
+    if (!session) return;
+    const turn = lastTurn(session.blocks);
+    const body = redact(turn.body, secrets()).trim();
+    if (!body) return;
+    plans.create({ sessionId, prompt: redact(turn.prompt, secrets()), body });
   }
 
   function finish(sessionId: string, code: number, message: string, errorCode = "exit"): void {
@@ -648,6 +907,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     offset: number,
     code: number,
     mode: ChatMode,
+    planId?: string,
   ): void {
     const attempt = runs.get(sessionId);
     if (!attempt || attempt.id !== attemptId) return;
@@ -657,7 +917,8 @@ export function createApp(options: AppOptions = {}): RunningApp {
       !attempt.sawOutput &&
       code !== 0 &&
       isAuthFailure(attempt.failureText) &&
-      offset + 1 < keys.length;
+      offset + 1 < keys.length &&
+      keys[offset]?.id !== "provider-local";
     if (rotatable) {
       const next = keys[offset + 1];
       logs.append(sessionId, stamp({
@@ -670,10 +931,10 @@ export function createApp(options: AppOptions = {}): RunningApp {
         runs.delete(sessionId);
         return;
       }
-      beginRun(live, text, resumeId, keys, offset + 1, mode);
+      beginRun(live, text, resumeId, keys, offset + 1, mode, planId);
       return;
     }
-    if (code === 0) pool.preferId(attempt.keyId);
+    if (code === 0 && attempt.keyId !== "provider-local") pool.preferId(attempt.keyId);
     if (runs.get(sessionId)?.id === attemptId) runs.delete(sessionId);
     const live = sessions.read(sessionId);
     if (!live) return;
@@ -687,6 +948,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       summary: "进程退出",
       raw: { exitCode: code },
     });
+    syncPlan(sessionId, code, mode, planId, attempt.stopped, attempt.spawnFailed);
   }
 
   return {

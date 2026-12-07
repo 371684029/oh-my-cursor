@@ -99,7 +99,13 @@ async function remove(id: string, event: Event): Promise<void> {
 <template>
   <div v-if="open" class="backdrop" data-testid="sidebar-backdrop" @click="emit('close')" />
   <aside class="sidebar" :class="{ open }" data-testid="session-sidebar">
-    <p class="repo" data-testid="repo-name">{{ repoName }}</p>
+    <div class="brand-lockup">
+      <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
+      <span class="product">oh-my-cursor</span>
+    </div>
+    <p v-if="repoName !== 'oh-my-cursor'" class="repo" data-testid="repo-name" :title="store.config?.workspaceRoot || ''">
+      {{ repoName }}
+    </p>
     <input v-model="query" class="search" type="search" placeholder="搜索" data-testid="session-search" />
     <p v-if="notice" class="notice">{{ notice }}</p>
     <p v-if="store.sessions.length === 0" class="empty" data-testid="session-empty">还没有对话</p>

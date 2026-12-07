@@ -1,16 +1,32 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { ApiError } from "../api";
+import { onMounted, ref } from "vue";
+import type { ProviderApiBackend } from "@oh-my-cursor/protocol";
+import { ApiError, getProvider, putProvider } from "../api";
 import { readRecentModels, rememberModel } from "../recentModels";
 import { useSessionStore } from "../stores/session";
 
 const emit = defineEmits<{ close: [] }>();
 const store = useSessionStore();
 const workspaceRoot = ref(store.config?.workspaceRoot ?? "");
+const cursorBin = ref(store.config?.cursorBin ?? "");
 const model = ref(store.config?.model ?? "");
 const token = ref("");
 const error = ref("");
 const recentModels = ref(readRecentModels());
+
+const providerEnabled = ref(false);
+const providerBaseUrl = ref("");
+const providerModelId = ref("");
+const providerToken = ref("");
+const providerBackend = ref<ProviderApiBackend>("chat_completions");
+const providerSetDefault = ref(false);
+const providerHint = ref("");
+
+const backends: Array<{ id: ProviderApiBackend; label: string }> = [
+  { id: "chat_completions", label: "OpenAI 兼容" },
+  { id: "messages", label: "Anthropic" },
+  { id: "responses", label: "OpenAI Responses" },
+];
 
 function splitKeys(raw: string): string[] {
   return raw
@@ -18,6 +34,20 @@ function splitKeys(raw: string): string[] {
     .map((item) => item.trim())
     .filter(Boolean);
 }
+
+async function loadProvider(): Promise<void> {
+  const provider = await getProvider();
+  providerEnabled.value = provider.enabled;
+  providerBaseUrl.value = provider.baseUrl;
+  providerModelId.value = provider.modelId;
+  providerBackend.value = provider.apiBackend;
+  providerSetDefault.value = provider.setAsDefault;
+  providerHint.value = provider.keyHint;
+}
+
+onMounted(() => {
+  void loadProvider();
+});
 
 async function addKeys(): Promise<void> {
   const parts = splitKeys(token.value);
@@ -34,9 +64,20 @@ async function save(): Promise<void> {
     await store.saveConfig({
       workspaceRoot: workspaceRoot.value,
       model: model.value,
-      cursorBin: store.config?.cursorBin ?? "",
+      cursorBin: cursorBin.value,
     });
     recentModels.value = rememberModel(model.value);
+    await putProvider({
+      enabled: providerEnabled.value,
+      baseUrl: providerBaseUrl.value,
+      modelId: providerModelId.value,
+      apiBackend: providerBackend.value,
+      setAsDefault: providerSetDefault.value,
+      token: providerToken.value.trim() || undefined,
+    });
+    providerToken.value = "";
+    await loadProvider();
+    await store.refresh();
     emit("close");
   } catch (caught) {
     error.value = caught instanceof ApiError ? caught.message : "保存失败";
@@ -67,18 +108,11 @@ async function remove(id: string): Promise<void> {
   <div class="backdrop" @click.self="emit('close')">
     <form class="dialog" @submit.prevent="save">
       <h2>设置</h2>
-      <label for="workspace">仓库路径</label>
-      <input id="workspace" v-model="workspaceRoot" autocomplete="off" />
-      <label for="model">模型（可留空）</label>
-      <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" />
-      <datalist id="recent-models-settings">
-        <option v-for="name in recentModels" :key="name" :value="name" />
-      </datalist>
 
       <div class="keys">
         <div class="keys-head">
-          <label for="cursor-key">CURSOR_API_KEY</label>
-          <span class="note">可以配置多条，失败时自动换下一条</span>
+          <label for="cursor-key">CURSOR_API_KEY（可选）</label>
+          <span class="note">官方密钥；可与第三方同时保留</span>
         </div>
         <p v-if="(store.config?.keys.length ?? 0) === 0" class="note">还没有配置</p>
         <ul v-else>
@@ -101,6 +135,47 @@ async function remove(id: string): Promise<void> {
         </div>
       </div>
 
+      <section class="section">
+        <label class="check">
+          <input v-model="providerEnabled" type="checkbox" />
+          使用第三方推理
+        </label>
+        <p class="note">保存后会<strong>自动写入</strong>本机 <code>~/.grok/config.toml</code> 的 oh-my-cursor 标记段（密钥仅走环境变量，不进文件）。</p>
+        <a class="link" href="/grok-config" target="_blank" rel="noopener noreferrer" @click="emit('close')">打开 grok 配置页编辑完整 toml →</a>
+        <template v-if="providerEnabled">
+          <label for="provider-base">接口地址</label>
+          <input id="provider-base" v-model="providerBaseUrl" placeholder="https://api.example.com/v1" autocomplete="off" />
+          <label for="provider-model">模型 ID</label>
+          <input id="provider-model" v-model="providerModelId" autocomplete="off" />
+          <label for="provider-key">API 密钥</label>
+          <input
+            id="provider-key"
+            v-model="providerToken"
+            type="password"
+            autocomplete="new-password"
+            :placeholder="providerHint ? `已配置 ${providerHint}，留空不改动` : '粘贴密钥'"
+          />
+          <label class="check default">
+            <input v-model="providerSetDefault" type="checkbox" />
+            设为 grok 默认模型（写入 <code>[models] default = oh-my-cursor-gateway</code>）
+          </label>
+          <label for="provider-backend">协议</label>
+          <select id="provider-backend" v-model="providerBackend">
+            <option v-for="item in backends" :key="item.id" :value="item.id">{{ item.label }}</option>
+          </select>
+        </template>
+      </section>
+
+      <label for="workspace">仓库路径</label>
+      <input id="workspace" v-model="workspaceRoot" autocomplete="off" />
+      <label for="cursor-bin">命令行（第三方建议 <code>grok</code>）</label>
+      <input id="cursor-bin" v-model="cursorBin" autocomplete="off" placeholder="grok" />
+      <label for="model">对话模型名（第三方一般为 oh-my-cursor-gateway）</label>
+      <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" />
+      <datalist id="recent-models-settings">
+        <option v-for="name in recentModels" :key="name" :value="name" />
+      </datalist>
+
       <p v-if="error" class="form-error">{{ error }}</p>
       <div class="row">
         <button type="button" class="ghost" @click="emit('close')">取消</button>
@@ -122,8 +197,8 @@ async function remove(id: string): Promise<void> {
 }
 
 .dialog {
-  width: min(480px, 100%);
-  max-height: min(640px, calc(100vh - 48px));
+  width: min(520px, 100%);
+  max-height: min(90vh, 760px);
   overflow: auto;
   background: #0d1524;
   border: 1px solid var(--bg-divider);
@@ -146,16 +221,55 @@ label,
   color: var(--text-secondary);
 }
 
-input {
+input,
+select {
   width: 100%;
   background: var(--bg-main);
   border: 1px solid var(--bg-divider);
   border-radius: 8px;
   padding: 8px 10px;
+  color: var(--text);
+}
+
+.section {
+  padding: 10px 0;
+  border-top: 1px solid var(--bg-divider);
+  border-bottom: 1px solid var(--bg-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.check.default {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.check input {
+  width: auto;
+  margin-top: 3px;
+}
+
+.link {
+  color: var(--accent);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
 }
 
 .keys {
-  margin-top: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -202,5 +316,15 @@ ul {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 8px;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+.note strong {
+  color: var(--text);
+  font-weight: 600;
 }
 </style>

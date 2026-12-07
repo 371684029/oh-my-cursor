@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { ScrollText, Settings, SquarePen } from "lucide-vue-next";
+import { GitCompare, ListChecks, ScrollText, Settings, SquarePen, Terminal } from "lucide-vue-next";
 import SessionSidebar from "./components/SessionSidebar.vue";
 import { useSessionStore } from "./stores/session";
 
@@ -12,6 +12,18 @@ const titleEditing = ref(false);
 const titleDraft = ref("");
 const titleInput = ref<HTMLInputElement | null>(null);
 const isLogs = computed(() => route.path.startsWith("/logs"));
+const isDiff = computed(() => route.path.startsWith("/diff"));
+const isGrok = computed(() => route.path.startsWith("/grok-config"));
+const isPlans = computed(() => route.path.startsWith("/plans"));
+const isTerminal = computed(() => route.path.startsWith("/terminal"));
+const pageTitle = computed(() => {
+  if (isGrok.value) return "grok 配置";
+  if (isLogs.value) return "日志";
+  if (isDiff.value) return "Diff";
+  if (isPlans.value) return "计划";
+  if (isTerminal.value) return "终端";
+  return "";
+});
 const statusTitle = computed(() => {
   const count = store.health?.keyCount ?? 0;
   if (store.connection === "已连接" && count > 1) return `已配置 ${count} 个密钥`;
@@ -76,22 +88,25 @@ function onTitleKeydown(event: KeyboardEvent): void {
 <template>
   <div class="shell">
     <header class="topbar">
-      <template v-if="isLogs">
-        <router-link class="ghost" to="/">返回对话</router-link>
-        <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
-          会话
-        </button>
+      <template v-if="pageTitle">
+        <span class="top-brand only-narrow">
+          <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
+          <span class="product">oh-my-cursor</span>
+        </span>
+        <span class="brand">{{ pageTitle }}</span>
         <span class="spacer" />
-        <span class="brand">日志</span>
+        <div class="top-actions">
+          <button v-if="isLogs" type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
+            会话
+          </button>
+          <router-link class="ghost" to="/">返回对话</router-link>
+        </div>
       </template>
       <template v-else>
-        <button type="button" class="ghost" data-testid="new-chat" @click="store.newChat()">
-          <SquarePen :size="16" aria-hidden="true" />
-          新对话
-        </button>
-        <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
-          会话
-        </button>
+        <span class="top-brand only-narrow">
+          <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
+          <span class="product">oh-my-cursor</span>
+        </span>
         <input
           v-if="titleEditing"
           ref="titleInput"
@@ -115,20 +130,54 @@ function onTitleKeydown(event: KeyboardEvent): void {
         >
           {{ store.title }}
         </button>
-        <button type="button" class="ghost" @click="store.copyTranscript()">复制对话</button>
-        <button type="button" class="ghost" @click="store.exportSessionJson()">导出 JSON</button>
-        <router-link class="ghost" to="/logs">
-          <ScrollText :size="16" aria-hidden="true" />
-          日志
-        </router-link>
-        <button type="button" class="ghost" @click="store.settingsOpen = true">
-          <Settings :size="16" aria-hidden="true" />
-          设置
-        </button>
-        <span class="status" :title="statusTitle">
-          <i class="dot" :class="{ live: store.connection === '已连接' }" />
-          {{ store.connection }}
-        </span>
+        <div class="top-actions">
+          <button type="button" class="ghost" data-testid="new-chat" @click="store.newChat()">
+            <SquarePen :size="16" aria-hidden="true" />
+            新对话
+          </button>
+          <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
+            会话
+          </button>
+          <a
+            class="ghost logs-link"
+            :href="store.sessionId ? `/logs/${store.sessionId}` : '/logs'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <ScrollText :size="16" aria-hidden="true" />
+            日志
+          </a>
+          <a
+            class="ghost logs-link"
+            :href="store.sessionId ? `/diff/${store.sessionId}` : '/diff'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <GitCompare :size="16" aria-hidden="true" />
+            Diff
+          </a>
+          <a
+            class="ghost logs-link"
+            :href="store.sessionId ? `/plans?sessionId=${store.sessionId}` : '/plans'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <ListChecks :size="16" aria-hidden="true" />
+            计划
+          </a>
+          <a class="ghost logs-link" href="/terminal" target="_blank" rel="noopener noreferrer">
+            <Terminal :size="16" aria-hidden="true" />
+            终端
+          </a>
+          <button type="button" class="ghost" @click="store.settingsOpen = true">
+            <Settings :size="16" aria-hidden="true" />
+            设置
+          </button>
+          <span class="status" :title="statusTitle">
+            <i class="dot" :class="{ live: store.connection === '已连接' }" />
+            {{ store.connection }}
+          </span>
+        </div>
       </template>
     </header>
     <div class="body">

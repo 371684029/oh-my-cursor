@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,6 +23,7 @@ const previous = {
   keys: process.env.CURSOR_API_KEYS,
   bin: process.env.CURSOR_CLI_BIN,
   mode: process.env.FIXTURE_MODE,
+  grokConfig: process.env.OH_MY_CURSOR_GROK_CONFIG,
 };
 
 function restoreEnv(): void {
@@ -33,6 +35,8 @@ function restoreEnv(): void {
   else process.env.CURSOR_CLI_BIN = previous.bin;
   if (previous.mode === undefined) delete process.env.FIXTURE_MODE;
   else process.env.FIXTURE_MODE = previous.mode;
+  if (previous.grokConfig === undefined) delete process.env.OH_MY_CURSOR_GROK_CONFIG;
+  else process.env.OH_MY_CURSOR_GROK_CONFIG = previous.grokConfig;
 }
 
 async function listen(app: RunningApp): Promise<number> {
@@ -46,6 +50,7 @@ async function listen(app: RunningApp): Promise<number> {
 async function boot(): Promise<number> {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "omc-home-"));
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "omc-repo-"));
+  process.env.OH_MY_CURSOR_GROK_CONFIG = path.join(home, "grok-config.toml");
   running = createApp({ home });
   return listen(running);
 }
@@ -82,7 +87,13 @@ describe("gateway", () => {
     delete process.env.CURSOR_API_KEYS;
     const port = await boot();
     const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((res) => res.json());
-    expect(health).toMatchObject({ keyConfigured: false, keyCount: 0, message: "未配置密钥", ok: false });
+    expect(health).toMatchObject({
+      keyConfigured: false,
+      keyCount: 0,
+      providerConfigured: false,
+      message: "未配置密钥或第三方推理",
+      ok: false,
+    });
   });
 
   it("rejects a workspace that is not an existing absolute directory", async () => {
@@ -126,7 +137,7 @@ describe("gateway", () => {
       body: JSON.stringify({ text: "你好" }),
     });
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ message: "未配置密钥" });
+    expect(await response.json()).toEqual({ message: "未配置密钥或第三方推理" });
   });
 
   it("streams a fixture reply without putting the key on the command line", async () => {
@@ -767,6 +778,201 @@ describe("gateway", () => {
     expect(removed.status).toBe(200);
     const missing = await fetch(`http://127.0.0.1:${port}/api/sessions/${other.id}`);
     expect(missing.status).toBe(404);
+  });
+
+  it("syncs third-party settings into grok config and runs without cursor keys", async () => {
+    delete process.env.CURSOR_API_KEY;
+    delete process.env.CURSOR_API_KEYS;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const saved = await fetch(`http://127.0.0.1:${port}/api/provider`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        enabled: true,
+        baseUrl: "https://api.example.com/v1",
+        modelId: "demo-model",
+        apiBackend: "chat_completions",
+        setAsDefault: true,
+        token: "provider_secret_key_123456",
+      }),
+    });
+    expect(saved.status).toBe(200);
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((res) => res.json());
+    expect(health).toMatchObject({ providerConfigured: true, ok: true });
+    const toml = fs.readFileSync(path.join(home, "grok-config.toml"), "utf8");
+    expect(toml).toContain("oh-my-cursor-gateway");
+    expect(toml).toContain("https://api.example.com/v1");
+    expect(toml).toContain("oh-my-cursor models begin");
+    expect(toml).toContain('default = "oh-my-cursor-gateway"');
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const started = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "第三方测试" }),
+    });
+    expect(started.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+  });
+
+  it("serves branch and session diff endpoints", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "ok";
+    const port = await boot();
+    execFileSync("git", ["init", "-b", "main"], { cwd: workspace });
+    execFileSync("git", ["config", "user.email", "t@example.com"], { cwd: workspace });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: workspace });
+    fs.writeFileSync(path.join(workspace, "tracked.txt"), "v1\n");
+    execFileSync("git", ["add", "tracked.txt"], { cwd: workspace });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: workspace });
+    fs.writeFileSync(path.join(workspace, "tracked.txt"), "v2\n");
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const branch = (await fetch(`http://127.0.0.1:${port}/api/diff/branch`).then((res) => res.json())) as {
+      files: Array<{ path: string; lines: Array<{ kind: string }> }>;
+    };
+    expect(branch.files.some((file) => file.path === "tracked.txt")).toBe(true);
+    expect(branch.files.find((file) => file.path === "tracked.txt")?.lines.some((line) => line.kind === "add")).toBe(
+      true,
+    );
+
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?sessionId=${created.id}`);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    const done = new Promise<void>((resolve) => {
+      socket.on("message", (data) => {
+        const frame = JSON.parse(String(data)) as { type: string; event?: { type: string } };
+        if (frame.type === "event" && frame.event?.type === "session.finished") resolve();
+      });
+    });
+    await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "你好" }),
+    });
+    await done;
+    socket.close();
+    const sessionDiff = (await fetch(`http://127.0.0.1:${port}/api/diff/session/${created.id}`).then((res) =>
+      res.json(),
+    )) as { files: Array<{ op: string }> };
+    expect(sessionDiff.files.map((file) => file.op)).toEqual(["create", "modify", "delete"]);
+  });
+
+  it("stores a successful plan and executes that saved body", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "ok";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?sessionId=${created.id}`);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    const finished = () =>
+      new Promise<void>((resolve) => {
+        const onMessage = (data: WebSocket.RawData) => {
+          const frame = JSON.parse(String(data)) as { type: string; event?: { type: string } };
+          if (frame.type === "event" && frame.event?.type === "session.finished") {
+            socket.off("message", onMessage);
+            resolve();
+          }
+        };
+        socket.on("message", onMessage);
+      });
+    let done = finished();
+    await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "改登录", mode: "plan" }),
+    });
+    await done;
+    const listed = (await fetch(`http://127.0.0.1:${port}/api/plans?sessionId=${created.id}`).then((res) =>
+      res.json(),
+    )) as Array<{ id: string; status: string; title: string }>;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ status: "draft", title: "改登录" });
+    const detail = (await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`).then((res) => res.json())) as {
+      body: string;
+    };
+    expect(detail.body).toContain("改登录");
+    const renamed = await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "登录计划", body: "1. 改表单" }),
+    });
+    expect(renamed.status).toBe(200);
+
+    done = finished();
+    const executed = await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}/execute`, { method: "POST" });
+    expect(executed.status).toBe(200);
+    await done;
+    const after = (await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`).then((res) => res.json())) as {
+      status: string;
+    };
+    expect(after.status).toBe("done");
+    const spawn = running?.spawns.at(-1);
+    expect(spawn?.args).toEqual(expect.arrayContaining(["--force"]));
+    expect(spawn?.args).not.toEqual(expect.arrayContaining(["--mode", "plan"]));
+    expect(spawn?.args.at(-1)).toContain("请按下面的计划执行");
+    expect(spawn?.args.at(-1)).toContain("1. 改表单");
+    const blocked = await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "discarded" }),
+    });
+    expect(blocked.status).toBe(409);
+    socket.close();
+  });
+
+  it("runs a workspace command from the terminal endpoint", async () => {
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const ran = await fetch(`http://127.0.0.1:${port}/api/terminal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: "printf term-ok" }),
+    });
+    expect(ran.status).toBe(200);
+    expect(await ran.json()).toMatchObject({ exitCode: 0, output: "term-ok" });
+    const empty = await fetch(`http://127.0.0.1:${port}/api/terminal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: "  " }),
+    });
+    expect(empty.status).toBe(400);
   });
 
   it("serves the built page without hiding the api", async () => {

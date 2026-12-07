@@ -5,8 +5,15 @@ import type {
   HealthResponse,
   KeyHint,
   LogKind,
+  DiffBranchResponse,
+  DiffSessionResponse,
+  PlanDetail,
+  PlanSummary,
   LogResponse,
+  GrokConfigResponse,
   LogSummary,
+  ProviderApiBackend,
+  ProviderResponse,
   SessionResponse,
   SessionSummary,
 } from "@oh-my-cursor/protocol";
@@ -43,6 +50,29 @@ export function getConfig(): Promise<ConfigResponse> {
 
 export function putConfig(body: { workspaceRoot: string; cursorBin: string; model: string }): Promise<ConfigResponse> {
   return request("/api/config", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function getProvider(): Promise<ProviderResponse> {
+  return request("/api/provider");
+}
+
+export function putProvider(body: {
+  enabled: boolean;
+  baseUrl: string;
+  modelId: string;
+  apiBackend: ProviderApiBackend;
+  setAsDefault: boolean;
+  token?: string;
+}): Promise<ProviderResponse> {
+  return request("/api/provider", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function getGrokConfig(): Promise<GrokConfigResponse> {
+  return request("/api/grok-config");
+}
+
+export function putGrokConfig(content: string): Promise<GrokConfigResponse> {
+  return request("/api/grok-config", { method: "PUT", body: JSON.stringify({ content }) });
 }
 
 export function createSession(): Promise<SessionResponse> {
@@ -111,4 +141,33 @@ export function listLogs(): Promise<LogSummary[]> {
 export function getLog(id: string, kind?: LogKind): Promise<LogResponse> {
   const query = kind ? `?kind=${encodeURIComponent(kind)}` : "";
   return request(`/api/logs/${id}${query}`);
+}
+
+export function getBranchDiff(): Promise<DiffBranchResponse> {
+  return request("/api/diff/branch");
+}
+
+export function getSessionDiff(id: string): Promise<DiffSessionResponse> {
+  return request(`/api/diff/session/${encodeURIComponent(id)}`);
+}
+
+export function listPlans(sessionId?: string): Promise<PlanSummary[]> {
+  const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+  return request(`/api/plans${query}`);
+}
+
+export function getPlan(id: string): Promise<PlanDetail> {
+  return request(`/api/plans/${encodeURIComponent(id)}`);
+}
+
+export function patchPlan(id: string, body: { title?: string; body?: string; status?: "discarded" }): Promise<PlanDetail> {
+  return request(`/api/plans/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
+export function executePlan(id: string): Promise<{ ok: boolean; sessionId: string }> {
+  return request(`/api/plans/${encodeURIComponent(id)}/execute`, { method: "POST", body: "{}" });
+}
+
+export function runTerminal(command: string): Promise<{ exitCode: number; output: string; timedOut: boolean }> {
+  return request("/api/terminal", { method: "POST", body: JSON.stringify({ command }) });
 }

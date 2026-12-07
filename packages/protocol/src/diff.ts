@@ -1,3 +1,5 @@
+import type { Block } from "./types.js";
+
 export interface DiffLine {
   kind: "add" | "del" | "ctx";
   text: string;
@@ -142,4 +144,55 @@ export function fileChangeFromTool(key: string, args: unknown, result: unknown):
     return withCounts(pathValue, op, lines, added, removed, truncated);
   }
   return withCounts(pathValue, "modify", lines, added, removed, truncated);
+}
+
+function inferOpFromGit(header: string, body: string, lines: DiffLine[]): FileDiff["op"] {
+  if (header.includes(" a/dev/null ") || body.includes("--- /dev/null")) return "create";
+  if (header.includes(" b/dev/null ") || body.includes("+++ /dev/null")) return "delete";
+  if (lines.some((line) => line.kind === "del") && lines.some((line) => line.kind === "add")) return "modify";
+  if (lines.some((line) => line.kind === "add")) return "create";
+  if (lines.some((line) => line.kind === "del")) return "delete";
+  return "modify";
+}
+
+export function parseGitDiff(output: string): FileDiff[] {
+  const text = output.trim();
+  if (!text) return [];
+  const chunks = text.split(/^diff --git /m).filter((chunk) => chunk.trim().length > 0);
+  return chunks.map((chunk) => {
+    const newline = chunk.indexOf("\n");
+    const header = newline === -1 ? chunk : chunk.slice(0, newline);
+    const body = newline === -1 ? "" : chunk.slice(newline + 1);
+    const pathMatch = header.match(/\sb\/(.+)$/);
+    const path = (pathMatch?.[1] ?? header).replace(/^"+|"+$/g, "");
+    const lines = parseUnifiedDiff(body);
+    const added = lines.filter((line) => line.kind === "add").length;
+    const removed = lines.filter((line) => line.kind === "del").length;
+    return {
+      path,
+      op: inferOpFromGit(header, body, lines),
+      added,
+      removed,
+      lines,
+      truncated: lines.length >= MAX_LINES,
+    };
+  });
+}
+
+export function sessionDiffFiles(blocks: Block[]): FileDiff[] {
+  const files: FileDiff[] = [];
+  for (const block of blocks) {
+    if (block.kind !== "event" || block.event.type !== "file.changed") continue;
+    const event = block.event;
+    const lines = event.lines ?? [];
+    files.push({
+      path: event.path,
+      op: event.op,
+      added: event.added ?? lines.filter((line) => line.kind === "add").length,
+      removed: event.removed ?? lines.filter((line) => line.kind === "del").length,
+      lines,
+      truncated: event.truncated,
+    });
+  }
+  return files;
 }
