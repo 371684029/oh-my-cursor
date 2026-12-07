@@ -16,4 +16,9 @@ describe("context window estimate", () => {
     expect(formatContextShare("composer-1", 120)).toBe("不足 1%");
     expect(formatContextShare("gpt-4.1", 20_000)).toBe("2%");
   });
+
+  it("estimates grok models with the default limit", () => {
+    expect(contextPercent("grok-4.7-high", 20_000)).toBe(10);
+    expect(contextPercent("cursor-grok-4.6", 40_000)).toBe(20);
+  });
 });

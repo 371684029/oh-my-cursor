@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { ApiError } from "../api";
+import { readRecentModels, rememberModel } from "../recentModels";
 import { useSessionStore } from "../stores/session";
 
 const emit = defineEmits<{ close: [] }>();
@@ -9,6 +10,7 @@ const workspaceRoot = ref(store.config?.workspaceRoot ?? "");
 const model = ref(store.config?.model ?? "");
 const token = ref("");
 const error = ref("");
+const recentModels = ref(readRecentModels());
 
 function splitKeys(raw: string): string[] {
   return raw
@@ -34,6 +36,7 @@ async function save(): Promise<void> {
       model: model.value,
       cursorBin: store.config?.cursorBin ?? "",
     });
+    recentModels.value = rememberModel(model.value);
     emit("close");
   } catch (caught) {
     error.value = caught instanceof ApiError ? caught.message : "保存失败";
@@ -67,7 +70,10 @@ async function remove(id: string): Promise<void> {
       <label for="workspace">仓库路径</label>
       <input id="workspace" v-model="workspaceRoot" autocomplete="off" />
       <label for="model">模型（可留空）</label>
-      <input id="model" v-model="model" autocomplete="off" />
+      <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" />
+      <datalist id="recent-models-settings">
+        <option v-for="name in recentModels" :key="name" :value="name" />
+      </datalist>
 
       <div class="keys">
         <div class="keys-head">

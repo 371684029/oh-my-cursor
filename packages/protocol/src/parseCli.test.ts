@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { interpretCliLine } from "./parseCli.js";
+
+const fixturePath = fileURLToPath(new URL("../fixtures/stream-json-sample.jsonl", import.meta.url));
 
 function line(value: unknown): string {
   return JSON.stringify(value);
@@ -83,5 +87,32 @@ describe("interpretCliLine", () => {
   it("reports lines that are not JSON", () => {
     expect(interpretCliLine("not-json")).toMatchObject({ logKind: "error", summary: "无法解析输出" });
     expect(interpretCliLine("   ")).toBeNull();
+  });
+
+  it("parses the committed stream-json fixture", () => {
+    const lines = fs
+      .readFileSync(fixturePath, "utf8")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const effects = lines.flatMap((line) => interpretCliLine(line)?.effects ?? []);
+    expect(effects).toContainEqual({ type: "init", cliSessionId: "cli-fixture-sample", model: "composer-2.5" });
+    expect(effects.filter((effect) => effect.type === "delta").map((effect) => effect.text)).toEqual([
+      "开始",
+      "处理中",
+    ]);
+    expect(effects.find((effect) => effect.type === "tool-started" && effect.toolCallId === "read-1")).toMatchObject({
+      name: "读取文件",
+      args: { path: "README.md" },
+    });
+    expect(effects.find((effect) => effect.type === "tool-finished" && effect.toolCallId === "write-1")).toMatchObject({
+      name: "写入文件",
+      ok: true,
+      file: { path: "notes.txt", op: "create" },
+    });
+    expect(effects.find((effect) => effect.type === "turn-finished")).toMatchObject({
+      ok: true,
+      usage: { inputTokens: 88, outputTokens: 12, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    });
   });
 });

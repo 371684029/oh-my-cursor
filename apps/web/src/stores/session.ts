@@ -305,12 +305,17 @@ export const useSessionStore = defineStore("session", () => {
     rememberModel(trimmed);
   }
 
-  async function renameTitle(next: string): Promise<void> {
+  async function renameSession(id: string, next: string): Promise<void> {
     const trimmed = next.trim();
-    if (!trimmed || !sessionId.value) return;
-    const summary = await patchSessionTitle(sessionId.value, trimmed);
-    title.value = summary.title || trimmed;
+    if (!trimmed) return;
+    const summary = await patchSessionTitle(id, trimmed);
+    if (sessionId.value === id) title.value = summary.title || trimmed;
     await loadSessions();
+  }
+
+  async function renameTitle(next: string): Promise<void> {
+    if (!sessionId.value) return;
+    await renameSession(sessionId.value, next);
   }
 
   function transcriptText(): string {
@@ -387,6 +392,7 @@ export const useSessionStore = defineStore("session", () => {
     deleteKey,
     saveModel,
     renameTitle,
+    renameSession,
     copyTranscript,
     exportSessionJson,
   };
