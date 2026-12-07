@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { GitCompare, ScrollText, Settings, SquarePen } from "lucide-vue-next";
+import { GitCompare, ListChecks, ScrollText, Settings, SquarePen, Terminal } from "lucide-vue-next";
 import SessionSidebar from "./components/SessionSidebar.vue";
 import { useSessionStore } from "./stores/session";
 
@@ -14,6 +14,16 @@ const titleInput = ref<HTMLInputElement | null>(null);
 const isLogs = computed(() => route.path.startsWith("/logs"));
 const isDiff = computed(() => route.path.startsWith("/diff"));
 const isGrok = computed(() => route.path.startsWith("/grok-config"));
+const isPlans = computed(() => route.path.startsWith("/plans"));
+const isTerminal = computed(() => route.path.startsWith("/terminal"));
+const pageTitle = computed(() => {
+  if (isGrok.value) return "grok 配置";
+  if (isLogs.value) return "日志";
+  if (isDiff.value) return "Diff";
+  if (isPlans.value) return "计划";
+  if (isTerminal.value) return "终端";
+  return "";
+});
 const statusTitle = computed(() => {
   const count = store.health?.keyCount ?? 0;
   if (store.connection === "已连接" && count > 1) return `已配置 ${count} 个密钥`;
@@ -78,31 +88,25 @@ function onTitleKeydown(event: KeyboardEvent): void {
 <template>
   <div class="shell">
     <header class="topbar">
-      <template v-if="isGrok">
-        <span class="brand">grok 配置</span>
+      <template v-if="pageTitle">
+        <span class="top-brand only-narrow">
+          <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
+          <span class="product">oh-my-cursor</span>
+        </span>
+        <span class="brand">{{ pageTitle }}</span>
         <span class="spacer" />
         <div class="top-actions">
-          <router-link class="ghost" to="/">返回对话</router-link>
-        </div>
-      </template>
-      <template v-else-if="isLogs">
-        <span class="brand">日志</span>
-        <span class="spacer" />
-        <div class="top-actions">
-          <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
+          <button v-if="isLogs" type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
             会话
           </button>
           <router-link class="ghost" to="/">返回对话</router-link>
         </div>
       </template>
-      <template v-else-if="isDiff">
-        <span class="brand">Diff</span>
-        <span class="spacer" />
-        <div class="top-actions">
-          <router-link class="ghost" to="/">返回对话</router-link>
-        </div>
-      </template>
       <template v-else>
+        <span class="top-brand only-narrow">
+          <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
+          <span class="product">oh-my-cursor</span>
+        </span>
         <input
           v-if="titleEditing"
           ref="titleInput"
@@ -151,6 +155,19 @@ function onTitleKeydown(event: KeyboardEvent): void {
           >
             <GitCompare :size="16" aria-hidden="true" />
             Diff
+          </a>
+          <a
+            class="ghost logs-link"
+            :href="store.sessionId ? `/plans?sessionId=${store.sessionId}` : '/plans'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <ListChecks :size="16" aria-hidden="true" />
+            计划
+          </a>
+          <a class="ghost logs-link" href="/terminal" target="_blank" rel="noopener noreferrer">
+            <Terminal :size="16" aria-hidden="true" />
+            终端
           </a>
           <button type="button" class="ghost" @click="store.settingsOpen = true">
             <Settings :size="16" aria-hidden="true" />

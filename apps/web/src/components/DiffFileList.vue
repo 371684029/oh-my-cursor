@@ -140,7 +140,8 @@ function expand(file: FileDiff, index: number): void {
   display: flex;
   gap: 8px;
   padding: 0 12px;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .diff-line.add {

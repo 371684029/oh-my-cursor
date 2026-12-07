@@ -11,9 +11,13 @@ import {
   interpretCliLine,
   keyBodySchema,
   grokConfigBodySchema,
+  executePlanPrompt,
+  lastTurn,
   messageBodySchema,
+  planPatchSchema,
   providerBodySchema,
   sessionTitleBodySchema,
+  terminalBodySchema,
   type AgentEvent,
   type AttachmentMeta,
   type ChatMode,
@@ -27,7 +31,9 @@ import { branchDiffFiles } from "./gitDiff.js";
 import { attachmentStore } from "./attachments.js";
 import { listWorkspaceFiles } from "./files.js";
 import { grokConfigPath, PROVIDER_ENV_KEY, PROVIDER_LOGICAL_NAME, readGrokConfigFile, writeGrokConfigFile } from "./grokConfig.js";
+import { planStore } from "./plans.js";
 import { providerStore } from "./provider.js";
+import { runWorkspaceCommand } from "./terminal.js";
 import { hintOf, isAuthFailure, KeyPool, type PoolKey } from "./keys.js";
 import { composePrompt } from "./prompt.js";
 import { redact } from "./redact.js";
@@ -52,6 +58,7 @@ interface Attempt {
   sawOutput: boolean;
   failureText: string;
   keyId: string;
+  planId?: string;
 }
 
 export interface AppOptions {
@@ -80,6 +87,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
   const pool = new KeyPool(home);
   const providers = providerStore(home);
   const attachments = attachmentStore(home);
+  const plans = planStore(home);
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   const app = express();
   const server = createServer(app);
@@ -512,6 +520,111 @@ export function createApp(options: AppOptions = {}): RunningApp {
     res.json({ ok: true, sessionId: session.id });
   });
 
+  app.get("/api/plans", (req, res) => {
+    const sessionId = typeof req.query.sessionId === "string" ? req.query.sessionId : "";
+    res.json(plans.list(sessionId || undefined));
+  });
+
+  app.get("/api/plans/:id", (req, res) => {
+    const plan = plans.read(req.params.id);
+    if (!plan) {
+      sendJson(res, 404, { message: "找不到计划" });
+      return;
+    }
+    res.json(redact(plan, secrets()));
+  });
+
+  app.patch("/api/plans/:id", (req, res) => {
+    const plan = plans.read(req.params.id);
+    if (!plan) {
+      sendJson(res, 404, { message: "找不到计划" });
+      return;
+    }
+    if (plan.status !== "draft") {
+      sendJson(res, 409, { message: "这份计划不能修改" });
+      return;
+    }
+    const parsed = planPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "没有要修改的内容" });
+      return;
+    }
+    const next = {
+      ...plan,
+      title: parsed.data.title ?? plan.title,
+      body: parsed.data.body !== undefined ? redact(parsed.data.body, secrets()) : plan.body,
+      status: parsed.data.status ?? plan.status,
+      updatedAt: new Date().toISOString(),
+    };
+    plans.write(next);
+    res.json(next);
+  });
+
+  app.post("/api/plans/:id/execute", (req, res) => {
+    const plan = plans.read(req.params.id);
+    if (!plan) {
+      sendJson(res, 404, { message: "找不到计划" });
+      return;
+    }
+    if (plan.status !== "draft") {
+      sendJson(res, 409, { message: "这份计划不能执行" });
+      return;
+    }
+    if (runs.has(plan.sessionId)) {
+      sendJson(res, 409, { message: "这个会话已有任务在运行" });
+      return;
+    }
+    const session = sessions.read(plan.sessionId);
+    if (!session) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    const keys = runKeys();
+    if (keys.length === 0) {
+      sendJson(res, 400, { message: "未配置密钥或第三方推理" });
+      return;
+    }
+    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    if (!workspace) {
+      sendJson(res, 400, { message: "仓库路径无效" });
+      return;
+    }
+    const command = resolveCommand(configs.read().cursorBin);
+    if (!commandExists(command.cmd)) {
+      sendJson(res, 400, { message: "命令行不可用" });
+      return;
+    }
+    const text = redact(executePlanPrompt(plan), secrets());
+    plans.mark(plan.id, "running");
+    session.blocks.push({ kind: "user", text, mode: "agent", attachments: [] });
+    session.cwd = workspace;
+    session.status = "running";
+    save(session);
+    logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text, mode: "agent", planId: plan.id } }));
+    pushEvent(session, { type: "session.started", sessionId: session.id, cwd: workspace }, {
+      kind: "system",
+      summary: "开始启动",
+      raw: { cwd: workspace, mode: "agent", planId: plan.id },
+    });
+    beginRun(session, text, session.cliSessionId, keys, 0, "agent", plan.id);
+    res.json({ ok: true, sessionId: session.id });
+  });
+
+  app.post("/api/terminal", async (req, res) => {
+    const parsed = terminalBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "请输入命令" });
+      return;
+    }
+    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    if (!workspace) {
+      sendJson(res, 400, { message: "仓库路径无效" });
+      return;
+    }
+    const result = await runWorkspaceCommand(workspace, parsed.data.command);
+    res.json(result);
+  });
+
   app.post("/api/sessions/:id/stop", (req, res) => {
     if (!isSessionId(req.params.id) || !sessions.read(req.params.id)) {
       sendJson(res, 404, { message: "找不到会话" });
@@ -620,10 +733,12 @@ export function createApp(options: AppOptions = {}): RunningApp {
     keys: PoolKey[],
     offset: number,
     mode: ChatMode,
+    planId?: string,
   ): void {
     const key = keys[offset];
     if (!key) {
       runs.delete(session.id);
+      if (planId) plans.mark(planId, "draft");
       finish(session.id, 1, "密钥不可用");
       return;
     }
@@ -640,6 +755,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sawOutput: false,
       failureText: "",
       keyId: key.id,
+      planId,
     };
     runs.set(session.id, attempt);
     spawns.push({
@@ -676,13 +792,29 @@ export function createApp(options: AppOptions = {}): RunningApp {
             raw: {},
           });
         },
-        onClose: (code) => settle(attempt.id, session.id, text, resumeId, keys, offset, code, mode),
+        onClose: (code) => settle(attempt.id, session.id, text, resumeId, keys, offset, code, mode, planId),
       });
     } catch {
       attempt.spawnFailed = true;
       runs.delete(session.id);
+      if (planId) plans.mark(planId, "draft");
       finish(session.id, 1, "启动失败", "spawn");
     }
+  }
+
+  function syncPlan(sessionId: string, code: number, mode: ChatMode, planId: string | undefined, stopped: boolean, spawnFailed: boolean): void {
+    const ok = code === 0 && !stopped && !spawnFailed;
+    if (planId) {
+      plans.mark(planId, ok ? "done" : "draft");
+      return;
+    }
+    if (mode !== "plan" || !ok) return;
+    const session = sessions.read(sessionId);
+    if (!session) return;
+    const turn = lastTurn(session.blocks);
+    const body = redact(turn.body, secrets()).trim();
+    if (!body) return;
+    plans.create({ sessionId, prompt: redact(turn.prompt, secrets()), body });
   }
 
   function finish(sessionId: string, code: number, message: string, errorCode = "exit"): void {
@@ -775,6 +907,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     offset: number,
     code: number,
     mode: ChatMode,
+    planId?: string,
   ): void {
     const attempt = runs.get(sessionId);
     if (!attempt || attempt.id !== attemptId) return;
@@ -798,7 +931,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
         runs.delete(sessionId);
         return;
       }
-      beginRun(live, text, resumeId, keys, offset + 1, mode);
+      beginRun(live, text, resumeId, keys, offset + 1, mode, planId);
       return;
     }
     if (code === 0 && attempt.keyId !== "provider-local") pool.preferId(attempt.keyId);
@@ -815,6 +948,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       summary: "进程退出",
       raw: { exitCode: code },
     });
+    syncPlan(sessionId, code, mode, planId, attempt.stopped, attempt.spawnFailed);
   }
 
   return {

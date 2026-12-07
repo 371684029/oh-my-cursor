@@ -188,6 +188,20 @@ export const sessionTitleBodySchema = z.object({
   title: z.string().trim().min(1, "标题不能为空").max(80, "标题过长"),
 });
 
+export const planPatchSchema = z
+  .object({
+    title: z.string().trim().min(1, "标题不能为空").max(80, "标题过长").optional(),
+    body: z.string().max(100_000, "正文过长").optional(),
+    status: z.literal("discarded").optional(),
+  })
+  .refine((value) => value.title !== undefined || value.body !== undefined || value.status !== undefined, {
+    message: "没有要修改的内容",
+  });
+
+export const terminalBodySchema = z.object({
+  command: z.string().trim().min(1, "请输入命令").max(4000, "命令过长"),
+});
+
 export const keyBodySchema = z.object({
   token: z
     .string()

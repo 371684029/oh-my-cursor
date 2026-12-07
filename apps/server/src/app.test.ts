@@ -879,6 +879,102 @@ describe("gateway", () => {
     expect(sessionDiff.files.map((file) => file.op)).toEqual(["create", "modify", "delete"]);
   });
 
+  it("stores a successful plan and executes that saved body", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "ok";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?sessionId=${created.id}`);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    const finished = () =>
+      new Promise<void>((resolve) => {
+        const onMessage = (data: WebSocket.RawData) => {
+          const frame = JSON.parse(String(data)) as { type: string; event?: { type: string } };
+          if (frame.type === "event" && frame.event?.type === "session.finished") {
+            socket.off("message", onMessage);
+            resolve();
+          }
+        };
+        socket.on("message", onMessage);
+      });
+    let done = finished();
+    await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "改登录", mode: "plan" }),
+    });
+    await done;
+    const listed = (await fetch(`http://127.0.0.1:${port}/api/plans?sessionId=${created.id}`).then((res) =>
+      res.json(),
+    )) as Array<{ id: string; status: string; title: string }>;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ status: "draft", title: "改登录" });
+    const detail = (await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`).then((res) => res.json())) as {
+      body: string;
+    };
+    expect(detail.body).toContain("改登录");
+    const renamed = await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "登录计划", body: "1. 改表单" }),
+    });
+    expect(renamed.status).toBe(200);
+
+    done = finished();
+    const executed = await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}/execute`, { method: "POST" });
+    expect(executed.status).toBe(200);
+    await done;
+    const after = (await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`).then((res) => res.json())) as {
+      status: string;
+    };
+    expect(after.status).toBe("done");
+    const spawn = running?.spawns.at(-1);
+    expect(spawn?.args).toEqual(expect.arrayContaining(["--force"]));
+    expect(spawn?.args).not.toEqual(expect.arrayContaining(["--mode", "plan"]));
+    expect(spawn?.args.at(-1)).toContain("请按下面的计划执行");
+    expect(spawn?.args.at(-1)).toContain("1. 改表单");
+    const blocked = await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "discarded" }),
+    });
+    expect(blocked.status).toBe(409);
+    socket.close();
+  });
+
+  it("runs a workspace command from the terminal endpoint", async () => {
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const ran = await fetch(`http://127.0.0.1:${port}/api/terminal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: "printf term-ok" }),
+    });
+    expect(ran.status).toBe(200);
+    expect(await ran.json()).toMatchObject({ exitCode: 0, output: "term-ok" });
+    const empty = await fetch(`http://127.0.0.1:${port}/api/terminal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: "  " }),
+    });
+    expect(empty.status).toBe(400);
+  });
+
   it("serves the built page without hiding the api", async () => {
     const webRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omc-web-"));
     fs.writeFileSync(path.join(webRoot, "index.html"), "<title>oh-my-cursor</title>");

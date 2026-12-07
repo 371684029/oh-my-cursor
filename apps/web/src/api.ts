@@ -7,6 +7,8 @@ import type {
   LogKind,
   DiffBranchResponse,
   DiffSessionResponse,
+  PlanDetail,
+  PlanSummary,
   LogResponse,
   GrokConfigResponse,
   LogSummary,
@@ -147,4 +149,25 @@ export function getBranchDiff(): Promise<DiffBranchResponse> {
 
 export function getSessionDiff(id: string): Promise<DiffSessionResponse> {
   return request(`/api/diff/session/${encodeURIComponent(id)}`);
+}
+
+export function listPlans(sessionId?: string): Promise<PlanSummary[]> {
+  const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+  return request(`/api/plans${query}`);
+}
+
+export function getPlan(id: string): Promise<PlanDetail> {
+  return request(`/api/plans/${encodeURIComponent(id)}`);
+}
+
+export function patchPlan(id: string, body: { title?: string; body?: string; status?: "discarded" }): Promise<PlanDetail> {
+  return request(`/api/plans/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
+export function executePlan(id: string): Promise<{ ok: boolean; sessionId: string }> {
+  return request(`/api/plans/${encodeURIComponent(id)}/execute`, { method: "POST", body: "{}" });
+}
+
+export function runTerminal(command: string): Promise<{ exitCode: number; output: string; timedOut: boolean }> {
+  return request("/api/terminal", { method: "POST", body: JSON.stringify({ command }) });
 }

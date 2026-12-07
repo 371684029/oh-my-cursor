@@ -75,9 +75,17 @@ textarea:focus-visible {
   align-items: center;
   gap: 8px;
   padding: 0 18px;
+  overflow-x: auto;
   background: rgba(7, 12, 22, 0.72);
   border-bottom: 1px solid var(--bg-divider);
   backdrop-filter: blur(16px);
+}
+
+.top-brand {
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
 }
 
 .mark {
@@ -376,6 +384,10 @@ button.title:disabled {
 
   .top-actions {
     gap: 2px;
+  }
+
+  .top-brand .product {
+    display: none;
   }
 
   .ghost,

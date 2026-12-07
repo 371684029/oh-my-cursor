@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { ImagePlus, Paperclip, Send, Square, X } from "lucide-vue-next";
-import { DIFF_DISPLAY_LINES, formatUsageBrief, type ChatMode, type ViewFile, type ViewTool } from "@oh-my-cursor/protocol";
-import { ApiError, listFiles } from "../api";
+import { DIFF_DISPLAY_LINES, formatUsageBrief, type ChatMode, type PlanSummary, type ViewFile, type ViewTool } from "@oh-my-cursor/protocol";
+import { ApiError, listFiles, listPlans } from "../api";
 import SettingsDialog from "../components/SettingsDialog.vue";
 import { renderMarkdown } from "../markdown";
 import { readRecentModels } from "../recentModels";
@@ -19,6 +19,7 @@ const modelDraft = ref("");
 const expandedTools = ref<Set<string>>(new Set());
 const diffVisible = ref<Record<string, number>>({});
 const recentModels = ref(readRecentModels());
+const sessionPlans = ref<PlanSummary[]>([]);
 
 watch(
   () => store.config?.model,
@@ -59,11 +60,6 @@ const modeCopy: Record<ChatMode, { placeholder: string; send: string }> = {
 const canSend = computed(
   () => !store.busy && (draft.value.trim().length > 0 || store.mode === "review" || store.pending.length > 0),
 );
-const canBuild = computed(() => {
-  const users = store.view.filter((item) => item.role === "user");
-  const last = users[users.length - 1];
-  return Boolean(last?.mode === "plan" && !store.busy && store.status === "done");
-});
 
 watch(
   () => store.view,
@@ -242,9 +238,56 @@ async function submit(): Promise<void> {
   }
 }
 
-async function buildPlan(): Promise<void> {
-  if (await store.send("请按上一条计划执行。", "agent")) notice.value = "";
+async function refreshPlans(): Promise<void> {
+  if (!store.sessionId) {
+    sessionPlans.value = [];
+    return;
+  }
+  try {
+    sessionPlans.value = await listPlans(store.sessionId);
+  } catch {
+    sessionPlans.value = [];
+  }
 }
+
+function planHref(index: number): string {
+  const item = store.view[index];
+  if (!item || item.role !== "assistant") return "";
+  let prompt = "";
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const prev = store.view[cursor];
+    if (prev?.role === "user") {
+      prompt = prev.mode === "plan" ? prev.text : "";
+      break;
+    }
+  }
+  if (!prompt) return "";
+  let seen = 0;
+  let pending = "";
+  for (let cursor = 0; cursor < index; cursor += 1) {
+    const current = store.view[cursor];
+    if (current?.role === "user" && current.mode === "plan") pending = current.text;
+    else if (current?.role === "assistant" && pending) {
+      if (pending === prompt) seen += 1;
+      pending = "";
+    }
+  }
+  const match = sessionPlans.value
+    .filter((plan) => plan.prompt === prompt)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[seen];
+  return match ? `/plans/${match.id}` : "";
+}
+
+onMounted(() => {
+  void refreshPlans();
+});
+
+watch(
+  () => [store.sessionId, store.status] as const,
+  () => {
+    void refreshPlans();
+  },
+);
 
 function modeLabel(mode: ChatMode | undefined): string {
   if (mode === "plan") return "计划";
@@ -267,8 +310,9 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
     <div ref="scroller" class="transcript" aria-live="polite">
       <p v-if="store.wsNotice" class="ws">{{ store.wsNotice }}</p>
       <p v-if="store.view.length === 0" class="empty">在下方输入，开始对话</p>
-      <article v-for="item in store.view" :key="item.id" class="item" :class="item.role">
+      <article v-for="(item, index) in store.view" :key="item.id" class="item" :class="item.role">
         <div v-if="item.role === 'assistant' && item.text" class="markdown" v-html="renderMarkdown(item.text)" />
+        <a v-if="planHref(index)" class="ghost plan-open" :href="planHref(index)" target="_blank" rel="noopener noreferrer">打开</a>
         <p v-if="item.role === 'user' && modeLabel(item.mode)" class="mode-tag">{{ modeLabel(item.mode) }}</p>
         <div v-if="item.role === 'user' && item.attachments.length" class="bubbles">
           <template v-for="file in item.attachments" :key="file.id">
@@ -315,7 +359,6 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
     </div>
     <div class="dock">
       <p v-if="store.othersRunning" class="usage dock-usage">另有 {{ store.othersRunning }} 个会话正在改这个仓库</p>
-      <button v-if="canBuild" type="button" class="ghost build" @click="buildPlan()">按此执行</button>
       <form class="composer" @submit.prevent="submit">
         <p v-if="store.usageLine" class="usage meter">{{ store.usageLine }}</p>
         <div class="mode-row" role="tablist" aria-label="对话模式">
@@ -534,7 +577,8 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
   display: flex;
   gap: 8px;
   padding: 0 12px;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .diff-line.add {
@@ -585,6 +629,10 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
   font-size: 12px;
 }
 
+.plan-open {
+  margin-top: 8px;
+}
+
 .meter {
   margin: 0;
   color: var(--text-secondary);
@@ -607,7 +655,7 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
 }
 
 .model {
-  width: 7.5rem;
+  width: 13rem;
   padding: 4px 8px;
   border-radius: 8px;
   border: 1px solid var(--bg-divider);
