@@ -120,6 +120,7 @@ export CURSOR_API_KEYS='key-a,key-b'
 - [0.9.0 规划](./docs/0.9.0-planning.md)
 - [0.10.0 规划](./docs/0.10.0-planning.md)
 - [0.11.0 规划](./docs/0.11.0-planning.md)
+- [0.12.0 规划](./docs/0.12.0-planning.md)
 
 ## 本地对照仓库
 
