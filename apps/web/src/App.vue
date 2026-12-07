@@ -79,6 +79,7 @@ function onTitleKeydown(event: KeyboardEvent): void {
   <div class="shell">
     <header class="topbar">
       <template v-if="isGrok">
+        <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
         <span class="brand">grok 配置</span>
         <span class="spacer" />
         <div class="top-actions">
@@ -86,6 +87,7 @@ function onTitleKeydown(event: KeyboardEvent): void {
         </div>
       </template>
       <template v-else-if="isLogs">
+        <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
         <span class="brand">日志</span>
         <span class="spacer" />
         <div class="top-actions">
@@ -96,6 +98,7 @@ function onTitleKeydown(event: KeyboardEvent): void {
         </div>
       </template>
       <template v-else-if="isDiff">
+        <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
         <span class="brand">Diff</span>
         <span class="spacer" />
         <div class="top-actions">
@@ -103,6 +106,7 @@ function onTitleKeydown(event: KeyboardEvent): void {
         </div>
       </template>
       <template v-else>
+        <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
         <input
           v-if="titleEditing"
           ref="titleInput"
