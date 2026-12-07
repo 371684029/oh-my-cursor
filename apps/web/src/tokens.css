@@ -80,6 +80,14 @@ textarea:focus-visible {
   backdrop-filter: blur(16px);
 }
 
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+
 .ghost,
 .send {
   display: inline-flex;
@@ -164,7 +172,6 @@ button.title:disabled {
   align-items: center;
   gap: 8px;
   color: var(--text-muted);
-  margin-left: 12px;
 }
 
 .dot {
@@ -340,6 +347,10 @@ button.title:disabled {
 
   .topbar {
     padding: 0 12px;
+    gap: 2px;
+  }
+
+  .top-actions {
     gap: 2px;
   }
 

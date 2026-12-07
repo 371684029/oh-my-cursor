@@ -79,31 +79,30 @@ function onTitleKeydown(event: KeyboardEvent): void {
   <div class="shell">
     <header class="topbar">
       <template v-if="isGrok">
-        <router-link class="ghost" to="/">返回对话</router-link>
         <span class="brand">grok 配置</span>
         <span class="spacer" />
+        <div class="top-actions">
+          <router-link class="ghost" to="/">返回对话</router-link>
+        </div>
       </template>
       <template v-else-if="isLogs">
-        <router-link class="ghost" to="/">返回对话</router-link>
-        <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
-          会话
-        </button>
-        <span class="spacer" />
         <span class="brand">日志</span>
+        <span class="spacer" />
+        <div class="top-actions">
+          <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
+            会话
+          </button>
+          <router-link class="ghost" to="/">返回对话</router-link>
+        </div>
       </template>
       <template v-else-if="isDiff">
-        <router-link class="ghost" to="/">返回对话</router-link>
-        <span class="spacer" />
         <span class="brand">Diff</span>
+        <span class="spacer" />
+        <div class="top-actions">
+          <router-link class="ghost" to="/">返回对话</router-link>
+        </div>
       </template>
       <template v-else>
-        <button type="button" class="ghost" data-testid="new-chat" @click="store.newChat()">
-          <SquarePen :size="16" aria-hidden="true" />
-          新对话
-        </button>
-        <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
-          会话
-        </button>
         <input
           v-if="titleEditing"
           ref="titleInput"
@@ -127,32 +126,41 @@ function onTitleKeydown(event: KeyboardEvent): void {
         >
           {{ store.title }}
         </button>
-        <a
-          class="ghost logs-link"
-          :href="store.sessionId ? `/logs/${store.sessionId}` : '/logs'"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <ScrollText :size="16" aria-hidden="true" />
-          日志
-        </a>
-        <a
-          class="ghost logs-link"
-          :href="store.sessionId ? `/diff/${store.sessionId}` : '/diff'"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <GitCompare :size="16" aria-hidden="true" />
-          Diff
-        </a>
-        <button type="button" class="ghost" @click="store.settingsOpen = true">
-          <Settings :size="16" aria-hidden="true" />
-          设置
-        </button>
-        <span class="status" :title="statusTitle">
-          <i class="dot" :class="{ live: store.connection === '已连接' }" />
-          {{ store.connection }}
-        </span>
+        <div class="top-actions">
+          <button type="button" class="ghost" data-testid="new-chat" @click="store.newChat()">
+            <SquarePen :size="16" aria-hidden="true" />
+            新对话
+          </button>
+          <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
+            会话
+          </button>
+          <a
+            class="ghost logs-link"
+            :href="store.sessionId ? `/logs/${store.sessionId}` : '/logs'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <ScrollText :size="16" aria-hidden="true" />
+            日志
+          </a>
+          <a
+            class="ghost logs-link"
+            :href="store.sessionId ? `/diff/${store.sessionId}` : '/diff'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <GitCompare :size="16" aria-hidden="true" />
+            Diff
+          </a>
+          <button type="button" class="ghost" @click="store.settingsOpen = true">
+            <Settings :size="16" aria-hidden="true" />
+            设置
+          </button>
+          <span class="status" :title="statusTitle">
+            <i class="dot" :class="{ live: store.connection === '已连接' }" />
+            {{ store.connection }}
+          </span>
+        </div>
       </template>
     </header>
     <div class="body">
