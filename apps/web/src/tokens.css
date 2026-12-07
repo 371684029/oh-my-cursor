@@ -98,7 +98,8 @@ textarea:focus-visible {
   color: var(--text);
 }
 
-.ghost:hover:not(:disabled) {
+.ghost:hover:not(:disabled),
+a.ghost:hover {
   background: var(--bg-hover);
 }
 

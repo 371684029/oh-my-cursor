@@ -17,11 +17,13 @@ import {
   type AgentEvent,
   type AttachmentMeta,
   type ChatMode,
+  sessionDiffFiles,
   type ConfigResponse,
   type LogEntry,
   type LogKind,
   type SessionResponse,
 } from "@oh-my-cursor/protocol";
+import { branchDiffFiles } from "./gitDiff.js";
 import { attachmentStore } from "./attachments.js";
 import { listWorkspaceFiles } from "./files.js";
 import { grokConfigPath, PROVIDER_ENV_KEY, PROVIDER_LOGICAL_NAME, readGrokConfigFile, writeGrokConfigFile } from "./grokConfig.js";
@@ -524,6 +526,33 @@ export function createApp(options: AppOptions = {}): RunningApp {
     attempt.stopped = true;
     attempt.child.kill("SIGTERM");
     res.json({ ok: true });
+  });
+
+  app.get("/api/diff/branch", (_req, res) => {
+    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    if (!workspace) {
+      sendJson(res, 400, { message: "仓库路径无效" });
+      return;
+    }
+    const { baseLabel, files } = branchDiffFiles(workspace);
+    res.json({ baseLabel, files });
+  });
+
+  app.get("/api/diff/session/:id", (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    const session = sessions.read(req.params.id);
+    if (!session) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    res.json({
+      sessionId: session.id,
+      title: session.title,
+      files: sessionDiffFiles(session.blocks),
+    });
   });
 
   app.get("/api/logs", (_req, res) => {

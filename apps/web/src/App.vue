@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { ScrollText, Settings, SquarePen } from "lucide-vue-next";
+import { GitCompare, ScrollText, Settings, SquarePen } from "lucide-vue-next";
 import SessionSidebar from "./components/SessionSidebar.vue";
 import { useSessionStore } from "./stores/session";
 
@@ -12,6 +12,7 @@ const titleEditing = ref(false);
 const titleDraft = ref("");
 const titleInput = ref<HTMLInputElement | null>(null);
 const isLogs = computed(() => route.path.startsWith("/logs"));
+const isDiff = computed(() => route.path.startsWith("/diff"));
 const isGrok = computed(() => route.path.startsWith("/grok-config"));
 const statusTitle = computed(() => {
   const count = store.health?.keyCount ?? 0;
@@ -90,6 +91,11 @@ function onTitleKeydown(event: KeyboardEvent): void {
         <span class="spacer" />
         <span class="brand">日志</span>
       </template>
+      <template v-else-if="isDiff">
+        <router-link class="ghost" to="/">返回对话</router-link>
+        <span class="spacer" />
+        <span class="brand">Diff</span>
+      </template>
       <template v-else>
         <button type="button" class="ghost" data-testid="new-chat" @click="store.newChat()">
           <SquarePen :size="16" aria-hidden="true" />
@@ -129,6 +135,15 @@ function onTitleKeydown(event: KeyboardEvent): void {
         >
           <ScrollText :size="16" aria-hidden="true" />
           日志
+        </a>
+        <a
+          class="ghost logs-link"
+          :href="store.sessionId ? `/diff/${store.sessionId}` : '/diff'"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <GitCompare :size="16" aria-hidden="true" />
+          Diff
         </a>
         <button type="button" class="ghost" @click="store.settingsOpen = true">
           <Settings :size="16" aria-hidden="true" />

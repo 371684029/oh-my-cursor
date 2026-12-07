@@ -5,6 +5,8 @@ import type {
   HealthResponse,
   KeyHint,
   LogKind,
+  DiffBranchResponse,
+  DiffSessionResponse,
   LogResponse,
   GrokConfigResponse,
   LogSummary,
@@ -137,4 +139,12 @@ export function listLogs(): Promise<LogSummary[]> {
 export function getLog(id: string, kind?: LogKind): Promise<LogResponse> {
   const query = kind ? `?kind=${encodeURIComponent(kind)}` : "";
   return request(`/api/logs/${id}${query}`);
+}
+
+export function getBranchDiff(): Promise<DiffBranchResponse> {
+  return request("/api/diff/branch");
+}
+
+export function getSessionDiff(id: string): Promise<DiffSessionResponse> {
+  return request(`/api/diff/session/${encodeURIComponent(id)}`);
 }

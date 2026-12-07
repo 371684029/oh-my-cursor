@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DiffLine } from "./diff.js";
+import type { DiffLine, FileDiff } from "./diff.js";
 import type { TokenUsage } from "./usage.js";
 
 export type AgentEvent =
@@ -122,6 +122,17 @@ export interface LogSummary {
 export interface LogResponse {
   id: string;
   entries: LogEntry[];
+}
+
+export interface DiffBranchResponse {
+  baseLabel: string;
+  files: FileDiff[];
+}
+
+export interface DiffSessionResponse {
+  sessionId: string;
+  title: string;
+  files: FileDiff[];
 }
 
 export interface ViewTool {
