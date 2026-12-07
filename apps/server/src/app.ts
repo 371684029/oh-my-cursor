@@ -10,7 +10,9 @@ import {
   emptyUsage,
   interpretCliLine,
   keyBodySchema,
+  grokConfigBodySchema,
   messageBodySchema,
+  providerBodySchema,
   sessionTitleBodySchema,
   type AgentEvent,
   type AttachmentMeta,
@@ -22,6 +24,8 @@ import {
 } from "@oh-my-cursor/protocol";
 import { attachmentStore } from "./attachments.js";
 import { listWorkspaceFiles } from "./files.js";
+import { grokConfigPath, PROVIDER_ENV_KEY, PROVIDER_LOGICAL_NAME, readGrokConfigFile, writeGrokConfigFile } from "./grokConfig.js";
+import { providerStore } from "./provider.js";
 import { hintOf, isAuthFailure, KeyPool, type PoolKey } from "./keys.js";
 import { composePrompt } from "./prompt.js";
 import { redact } from "./redact.js";
@@ -72,6 +76,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
   const sessions = sessionStore(home);
   const logs = logStore(home);
   const pool = new KeyPool(home);
+  const providers = providerStore(home);
   const attachments = attachmentStore(home);
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   const app = express();
@@ -84,7 +89,17 @@ export function createApp(options: AppOptions = {}): RunningApp {
 
   app.use(express.json({ limit: "1mb" }));
 
-  const secrets = () => pool.secrets();
+  const secrets = () => [...pool.secrets(), ...providers.secrets()];
+
+  function runKeys(): PoolKey[] {
+    const keys = pool.order();
+    if (keys.length > 0) return keys;
+    const stored = providers.read();
+    if (providers.isRunnable(stored)) {
+      return [{ id: "provider-local", secret: stored.secret, source: "local" }];
+    }
+    return [];
+  }
 
   function stamp(entry: Omit<LogEntry, "time">): LogEntry {
     return { time: new Date().toISOString(), ...redact(entry, secrets()) };
@@ -118,10 +133,16 @@ export function createApp(options: AppOptions = {}): RunningApp {
     return { ...config, keys: pool.hints() };
   }
 
-  function childEnv(secret: string): NodeJS.ProcessEnv {
+  function childEnv(key: PoolKey): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
-    env.CURSOR_API_KEY = secret;
-    delete env.CURSOR_API_KEYS;
+    if (key.id === "provider-local") {
+      env[PROVIDER_ENV_KEY] = key.secret;
+      delete env.CURSOR_API_KEY;
+      delete env.CURSOR_API_KEYS;
+    } else {
+      env.CURSOR_API_KEY = key.secret;
+      delete env.CURSOR_API_KEYS;
+    }
     return env;
   }
 
@@ -134,19 +155,23 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const command = resolveCommand(config.cursorBin);
     const keyCount = pool.list().length;
     const keyConfigured = keyCount > 0;
+    const providerConfigured = providers.isRunnable();
+    const authReady = keyConfigured || providerConfigured;
     const cliAvailable = commandExists(command.cmd);
     const workspaceValid = Boolean(config.workspaceRoot && validateWorkspace(config.workspaceRoot));
     const ids = [...runs.keys()];
     const busy = ids.length > 0;
     let message = "已连接";
-    if (!keyConfigured) message = "未配置密钥";
+    if (!authReady) message = "未配置密钥或第三方推理";
     else if (!workspaceValid) message = "仓库路径无效";
     else if (!cliAvailable) message = "命令行不可用";
     else if (busy) message = ids.length === 1 ? "1 个会话正在运行" : `${ids.length} 个会话正在运行`;
+    else if (providerConfigured && !keyConfigured) message = "已连接（第三方推理）";
     res.json({
-      ok: keyConfigured && cliAvailable && workspaceValid,
+      ok: authReady && cliAvailable && workspaceValid,
       keyConfigured,
       keyCount,
+      providerConfigured,
       cliAvailable,
       workspaceValid,
       busy,
@@ -185,6 +210,78 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const config = { workspaceRoot, cursorBin, model, approval: "force" as const };
     configs.write(config);
     res.json(published(config));
+  });
+
+  app.get("/api/provider", (_req, res) => {
+    res.json(providers.publish());
+  });
+
+  app.put("/api/provider", (req, res) => {
+    const parsed = providerBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: "第三方配置无效" });
+      return;
+    }
+    const data = parsed.data;
+    if (data.enabled) {
+      try {
+        const probe = new URL(data.baseUrl);
+        if (!/^https?:$/i.test(probe.protocol)) {
+          sendJson(res, 400, { message: "接口地址无效" });
+          return;
+        }
+      } catch {
+        sendJson(res, 400, { message: "接口地址无效" });
+        return;
+      }
+      if (!data.modelId.trim()) {
+        sendJson(res, 400, { message: "请填写模型 ID" });
+        return;
+      }
+    }
+    try {
+      providers.save({
+        enabled: data.enabled,
+        baseUrl: data.baseUrl,
+        modelId: data.modelId,
+        apiBackend: data.apiBackend,
+        token: data.token,
+      });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      if (code === "invalid_secret") {
+        sendJson(res, 400, { message: "请填写 API 密钥" });
+        return;
+      }
+      sendJson(res, 400, { message: "第三方配置无效" });
+      return;
+    }
+    if (data.enabled) {
+      const current = configs.read();
+      const fromEnv = (process.env.CURSOR_CLI_BIN ?? "").trim();
+      const cursorBin = current.cursorBin.trim() || fromEnv || "grok";
+      const model = current.model.trim() || PROVIDER_LOGICAL_NAME;
+      configs.write({ ...current, cursorBin, model, approval: "force" });
+    }
+    res.json(providers.publish());
+  });
+
+  app.get("/api/grok-config", (_req, res) => {
+    res.json({ path: grokConfigPath(), content: readGrokConfigFile() });
+  });
+
+  app.put("/api/grok-config", (req, res) => {
+    const parsed = grokConfigBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: "配置文件无效" });
+      return;
+    }
+    if (secrets().some((secret) => parsed.data.content.includes(secret))) {
+      sendJson(res, 400, { message: "请勿把密钥写进配置文件" });
+      return;
+    }
+    writeGrokConfigFile(parsed.data.content);
+    res.json({ path: grokConfigPath(), content: readGrokConfigFile() });
   });
 
   app.post("/api/keys", (req, res) => {
@@ -348,9 +445,9 @@ export function createApp(options: AppOptions = {}): RunningApp {
       sendJson(res, 400, { message: invalidMode ? "模式无效" : "请输入内容" });
       return;
     }
-    const keys = pool.order();
+    const keys = runKeys();
     if (keys.length === 0) {
-      sendJson(res, 400, { message: "未配置密钥" });
+      sendJson(res, 400, { message: "未配置密钥或第三方推理" });
       return;
     }
     if (runs.has(req.params.id)) {
@@ -503,7 +600,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const config = configs.read();
     const command = resolveCommand(config.cursorBin);
     const args = agentArgs(command.prefix, text, config.model, resumeId, mode);
-    const env = childEnv(key.secret);
+    const env = childEnv(key);
     const attempt: Attempt = {
       id: ++attemptSeq,
       sessionId: session.id,
@@ -519,7 +616,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       cmd: command.cmd,
       args,
       cwd: session.cwd,
-      envHasKey: Boolean(env.CURSOR_API_KEY),
+      envHasKey: Boolean(env.CURSOR_API_KEY || env[PROVIDER_ENV_KEY]),
       keyHint: hintOf(key.secret),
       envHasPool: Boolean(env.CURSOR_API_KEYS),
     });
@@ -657,7 +754,8 @@ export function createApp(options: AppOptions = {}): RunningApp {
       !attempt.sawOutput &&
       code !== 0 &&
       isAuthFailure(attempt.failureText) &&
-      offset + 1 < keys.length;
+      offset + 1 < keys.length &&
+      keys[offset]?.id !== "provider-local";
     if (rotatable) {
       const next = keys[offset + 1];
       logs.append(sessionId, stamp({
@@ -673,7 +771,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       beginRun(live, text, resumeId, keys, offset + 1, mode);
       return;
     }
-    if (code === 0) pool.preferId(attempt.keyId);
+    if (code === 0 && attempt.keyId !== "provider-local") pool.preferId(attempt.keyId);
     if (runs.get(sessionId)?.id === attemptId) runs.delete(sessionId);
     const live = sessions.read(sessionId);
     if (!live) return;

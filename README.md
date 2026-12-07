@@ -43,7 +43,17 @@ pnpm start
 
 ## 密钥
 
-在设置里填写 `CURSOR_API_KEY`。可以一次粘贴多条，用逗号或换行分开。页面、接口和日志只显示末四位。本机文件是 `keys.json`，权限 `0600`。
+在设置里填写 `CURSOR_API_KEY`（可选）。可以一次粘贴多条，用逗号或换行分开。页面、接口和日志只显示末四位。本机文件是 `keys.json`，权限 `0600`。
+
+### 第三方推理（grok）
+
+没有 Cursor 会员、想用自家 **API 地址 + 密钥** 时：打开设置 → **使用第三方推理**。保存后会：
+
+1. 把配置写入 `~/.oh-my-cursor/provider.json`（密钥，权限 `0600`）。
+2. 在 `~/.grok/config.toml` 写入/更新 `# >>> oh-my-cursor begin` 标记段（`oh-my-cursor-gateway`）。
+3. 启动 `grok` 时注入 `OH_MY_CURSOR_PROVIDER_KEY`；模型名建议 `oh-my-cursor-gateway`（保存时自动补全）。
+
+设置里可 **查看 / 编辑** 整个 `config.toml`（高级）。命令行请填 `grok`（或本机 grok 的完整路径）。
 
 也可以放在启动环境里，不要写进仓库或命令参数：
 
@@ -109,6 +119,7 @@ export CURSOR_API_KEYS='key-a,key-b'
 - [0.8.0 规划](./docs/0.8.0-planning.md)
 - [0.9.0 规划](./docs/0.9.0-planning.md)
 - [0.10.0 规划](./docs/0.10.0-planning.md)
+- [0.11.0 规划](./docs/0.11.0-planning.md)
 
 ## 本地对照仓库
 

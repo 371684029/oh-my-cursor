@@ -22,6 +22,7 @@ const previous = {
   keys: process.env.CURSOR_API_KEYS,
   bin: process.env.CURSOR_CLI_BIN,
   mode: process.env.FIXTURE_MODE,
+  grokConfig: process.env.OH_MY_CURSOR_GROK_CONFIG,
 };
 
 function restoreEnv(): void {
@@ -33,6 +34,8 @@ function restoreEnv(): void {
   else process.env.CURSOR_CLI_BIN = previous.bin;
   if (previous.mode === undefined) delete process.env.FIXTURE_MODE;
   else process.env.FIXTURE_MODE = previous.mode;
+  if (previous.grokConfig === undefined) delete process.env.OH_MY_CURSOR_GROK_CONFIG;
+  else process.env.OH_MY_CURSOR_GROK_CONFIG = previous.grokConfig;
 }
 
 async function listen(app: RunningApp): Promise<number> {
@@ -46,6 +49,7 @@ async function listen(app: RunningApp): Promise<number> {
 async function boot(): Promise<number> {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "omc-home-"));
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "omc-repo-"));
+  process.env.OH_MY_CURSOR_GROK_CONFIG = path.join(home, "grok-config.toml");
   running = createApp({ home });
   return listen(running);
 }
@@ -82,7 +86,13 @@ describe("gateway", () => {
     delete process.env.CURSOR_API_KEYS;
     const port = await boot();
     const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((res) => res.json());
-    expect(health).toMatchObject({ keyConfigured: false, keyCount: 0, message: "未配置密钥", ok: false });
+    expect(health).toMatchObject({
+      keyConfigured: false,
+      keyCount: 0,
+      providerConfigured: false,
+      message: "未配置密钥或第三方推理",
+      ok: false,
+    });
   });
 
   it("rejects a workspace that is not an existing absolute directory", async () => {
@@ -126,7 +136,7 @@ describe("gateway", () => {
       body: JSON.stringify({ text: "你好" }),
     });
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ message: "未配置密钥" });
+    expect(await response.json()).toEqual({ message: "未配置密钥或第三方推理" });
   });
 
   it("streams a fixture reply without putting the key on the command line", async () => {
@@ -767,6 +777,50 @@ describe("gateway", () => {
     expect(removed.status).toBe(200);
     const missing = await fetch(`http://127.0.0.1:${port}/api/sessions/${other.id}`);
     expect(missing.status).toBe(404);
+  });
+
+  it("syncs third-party settings into grok config and runs without cursor keys", async () => {
+    delete process.env.CURSOR_API_KEY;
+    delete process.env.CURSOR_API_KEYS;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const saved = await fetch(`http://127.0.0.1:${port}/api/provider`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        enabled: true,
+        baseUrl: "https://api.example.com/v1",
+        modelId: "demo-model",
+        apiBackend: "chat_completions",
+        token: "provider_secret_key_123456",
+      }),
+    });
+    expect(saved.status).toBe(200);
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((res) => res.json());
+    expect(health).toMatchObject({ providerConfigured: true, ok: true });
+    const toml = fs.readFileSync(path.join(home, "grok-config.toml"), "utf8");
+    expect(toml).toContain("oh-my-cursor-gateway");
+    expect(toml).toContain("https://api.example.com/v1");
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const started = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "第三方测试" }),
+    });
+    expect(started.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
   });
 
   it("serves the built page without hiding the api", async () => {

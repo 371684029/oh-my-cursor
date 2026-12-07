@@ -59,12 +59,32 @@ export interface HealthResponse {
   ok: boolean;
   keyConfigured: boolean;
   keyCount: number;
+  providerConfigured: boolean;
   cliAvailable: boolean;
   workspaceValid: boolean;
   busy: boolean;
   runningSessionId?: string;
   runningSessionIds: string[];
   message: string;
+}
+
+export type ProviderApiBackend = "chat_completions" | "messages" | "responses";
+
+export interface ProviderResponse {
+  enabled: boolean;
+  configured: boolean;
+  baseUrl: string;
+  modelId: string;
+  apiBackend: ProviderApiBackend;
+  logicalName: string;
+  keyHint: string;
+  grokConfigPath: string;
+  managedInGrok: boolean;
+}
+
+export interface GrokConfigResponse {
+  path: string;
+  content: string;
 }
 
 export interface KeyHint {
@@ -162,4 +182,18 @@ export const keyBodySchema = z.object({
     .min(20)
     .max(500)
     .regex(/^\S+$/),
+});
+
+export const providerApiBackendSchema = z.enum(["chat_completions", "messages", "responses"]);
+
+export const providerBodySchema = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.string().trim().max(2048),
+  modelId: z.string().trim().max(200),
+  apiBackend: providerApiBackendSchema.optional().default("chat_completions"),
+  token: z.string().trim().max(500).optional(),
+});
+
+export const grokConfigBodySchema = z.object({
+  content: z.string().max(200_000),
 });

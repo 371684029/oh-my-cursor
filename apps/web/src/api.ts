@@ -6,7 +6,10 @@ import type {
   KeyHint,
   LogKind,
   LogResponse,
+  GrokConfigResponse,
   LogSummary,
+  ProviderApiBackend,
+  ProviderResponse,
   SessionResponse,
   SessionSummary,
 } from "@oh-my-cursor/protocol";
@@ -43,6 +46,28 @@ export function getConfig(): Promise<ConfigResponse> {
 
 export function putConfig(body: { workspaceRoot: string; cursorBin: string; model: string }): Promise<ConfigResponse> {
   return request("/api/config", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function getProvider(): Promise<ProviderResponse> {
+  return request("/api/provider");
+}
+
+export function putProvider(body: {
+  enabled: boolean;
+  baseUrl: string;
+  modelId: string;
+  apiBackend: ProviderApiBackend;
+  token?: string;
+}): Promise<ProviderResponse> {
+  return request("/api/provider", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function getGrokConfig(): Promise<GrokConfigResponse> {
+  return request("/api/grok-config");
+}
+
+export function putGrokConfig(content: string): Promise<GrokConfigResponse> {
+  return request("/api/grok-config", { method: "PUT", body: JSON.stringify({ content }) });
 }
 
 export function createSession(): Promise<SessionResponse> {
