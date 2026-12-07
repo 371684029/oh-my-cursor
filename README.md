@@ -84,7 +84,7 @@ export CURSOR_API_KEYS='key-a,key-b'
 | Diff | `/diff`、`/diff/:sessionId` | 分支 diff 与会话 diff，增删行用红绿字 |
 | grok 配置 | `/grok-config` | 编辑 `~/.grok/config.toml` |
 | 计划 | `/plans`、`/plans/:id` | 记录、预览、修改、作废、按此执行 |
-| 终端 | `/terminal` | 在当前仓库里执行命令，适合窄屏 |
+| 终端 | `/terminal` | 在当前仓库里执行命令。点「新终端」可开多个，各自保留输出；一个在跑时另一个仍可输入 |
 
 以后新增的记录或管理页按同一方式做：独立路由、新标签打开、列表带会话 id。不要在对话主区域用面板、抽屉或弹层来承载这些记录。
 
