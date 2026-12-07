@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { RouterLink } from "vue-router";
 import type { ProviderApiBackend } from "@oh-my-cursor/protocol";
 import { ApiError, getProvider, putProvider } from "../api";
 import { readRecentModels, rememberModel } from "../recentModels";
@@ -142,7 +141,7 @@ async function remove(id: string): Promise<void> {
           使用第三方推理
         </label>
         <p class="note">保存后会<strong>自动写入</strong>本机 <code>~/.grok/config.toml</code> 的 oh-my-cursor 标记段（密钥仅走环境变量，不进文件）。</p>
-        <RouterLink class="link" to="/grok-config" @click="emit('close')">打开 grok 配置页编辑完整 toml →</RouterLink>
+        <a class="link" href="/grok-config" target="_blank" rel="noopener noreferrer" @click="emit('close')">打开 grok 配置页编辑完整 toml →</a>
         <template v-if="providerEnabled">
           <label for="provider-base">接口地址</label>
           <input id="provider-base" v-model="providerBaseUrl" placeholder="https://api.example.com/v1" autocomplete="off" />
