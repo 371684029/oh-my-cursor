@@ -212,11 +212,28 @@ button.title:disabled {
   overflow: auto;
 }
 
-.repo {
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0 8px 8px;
+  min-width: 0;
+}
+
+.product {
+  min-width: 0;
   color: var(--accent-strong);
   font-weight: 600;
   letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo {
+  margin: -4px 8px 8px 38px;
+  color: var(--text-muted);
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
