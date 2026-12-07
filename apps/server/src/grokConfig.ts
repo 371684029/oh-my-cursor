@@ -7,6 +7,8 @@ export const PROVIDER_LOGICAL_NAME = "oh-my-cursor-gateway";
 export const PROVIDER_ENV_KEY = "OH_MY_CURSOR_PROVIDER_KEY";
 export const GROK_MARKER_BEGIN = "# >>> oh-my-cursor begin";
 export const GROK_MARKER_END = "# >>> oh-my-cursor end";
+export const GROK_MODELS_MARKER_BEGIN = "# >>> oh-my-cursor models begin";
+export const GROK_MODELS_MARKER_END = "# >>> oh-my-cursor models end";
 
 export function grokConfigPath(): string {
   const override = process.env.OH_MY_CURSOR_GROK_CONFIG?.trim();
@@ -66,4 +68,39 @@ export function removeProviderFromGrok(content: string): string {
   if (begin === -1 || end === -1 || end < begin) return content;
   const after = end + GROK_MARKER_END.length;
   return `${content.slice(0, begin).trimEnd()}\n${content.slice(after).replace(/^\n+/, "")}`.trimEnd();
+}
+
+export function defaultModelsBlock(logicalName: string): string {
+  return `${GROK_MODELS_MARKER_BEGIN}
+[models]
+default = "${logicalName}"
+${GROK_MODELS_MARKER_END}`;
+}
+
+export function setDefaultModelInGrok(content: string, logicalName: string): string {
+  const block = defaultModelsBlock(logicalName);
+  const begin = content.indexOf(GROK_MODELS_MARKER_BEGIN);
+  const end = content.indexOf(GROK_MODELS_MARKER_END);
+  if (begin !== -1 && end !== -1 && end > begin) {
+    const after = end + GROK_MODELS_MARKER_END.length;
+    return `${content.slice(0, begin)}${block}${content.slice(after)}`;
+  }
+  const trimmed = content.trimEnd();
+  if (!trimmed) return `${block}\n`;
+  return `${trimmed}\n\n${block}\n`;
+}
+
+export function removeDefaultModelFromGrok(content: string): string {
+  const begin = content.indexOf(GROK_MODELS_MARKER_BEGIN);
+  const end = content.indexOf(GROK_MODELS_MARKER_END);
+  if (begin === -1 || end === -1 || end < begin) return content;
+  const after = end + GROK_MODELS_MARKER_END.length;
+  return `${content.slice(0, begin).trimEnd()}\n${content.slice(after).replace(/^\n+/, "")}`.trimEnd();
+}
+
+export function grokDefaultIsOurs(content: string, logicalName: string): boolean {
+  const begin = content.indexOf(GROK_MODELS_MARKER_BEGIN);
+  const end = content.indexOf(GROK_MODELS_MARKER_END);
+  if (begin === -1 || end === -1) return false;
+  return content.slice(begin, end).includes(`default = "${logicalName}"`);
 }

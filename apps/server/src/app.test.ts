@@ -797,6 +797,7 @@ describe("gateway", () => {
         baseUrl: "https://api.example.com/v1",
         modelId: "demo-model",
         apiBackend: "chat_completions",
+        setAsDefault: true,
         token: "provider_secret_key_123456",
       }),
     });
@@ -806,6 +807,8 @@ describe("gateway", () => {
     const toml = fs.readFileSync(path.join(home, "grok-config.toml"), "utf8");
     expect(toml).toContain("oh-my-cursor-gateway");
     expect(toml).toContain("https://api.example.com/v1");
+    expect(toml).toContain("oh-my-cursor models begin");
+    expect(toml).toContain('default = "oh-my-cursor-gateway"');
     const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
       res.json(),
     )) as SessionResponse;

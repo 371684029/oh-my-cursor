@@ -12,6 +12,7 @@ const titleEditing = ref(false);
 const titleDraft = ref("");
 const titleInput = ref<HTMLInputElement | null>(null);
 const isLogs = computed(() => route.path.startsWith("/logs"));
+const isGrok = computed(() => route.path.startsWith("/grok-config"));
 const statusTitle = computed(() => {
   const count = store.health?.keyCount ?? 0;
   if (store.connection === "已连接" && count > 1) return `已配置 ${count} 个密钥`;
@@ -76,7 +77,12 @@ function onTitleKeydown(event: KeyboardEvent): void {
 <template>
   <div class="shell">
     <header class="topbar">
-      <template v-if="isLogs">
+      <template v-if="isGrok">
+        <router-link class="ghost" to="/">返回对话</router-link>
+        <span class="brand">grok 配置</span>
+        <span class="spacer" />
+      </template>
+      <template v-else-if="isLogs">
         <router-link class="ghost" to="/">返回对话</router-link>
         <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
           会话

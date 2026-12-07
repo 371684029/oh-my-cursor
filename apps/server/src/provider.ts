@@ -3,10 +3,13 @@ import path from "node:path";
 import { hintOf } from "./keys.js";
 import {
   grokConfigPath,
+  grokDefaultIsOurs,
   mergeProviderIntoGrok,
   PROVIDER_LOGICAL_NAME,
   readGrokConfigFile,
+  removeDefaultModelFromGrok,
   removeProviderFromGrok,
+  setDefaultModelInGrok,
   writeGrokConfigFile,
 } from "./grokConfig.js";
 
@@ -19,6 +22,7 @@ export interface StoredProvider {
   apiBackend: ProviderApiBackend;
   name: string;
   secret: string;
+  setAsDefault: boolean;
 }
 
 export interface ProviderPublic {
@@ -31,6 +35,8 @@ export interface ProviderPublic {
   keyHint: string;
   grokConfigPath: string;
   managedInGrok: boolean;
+  setAsDefault: boolean;
+  grokDefaultApplied: boolean;
 }
 
 const empty = (): StoredProvider => ({
@@ -40,6 +46,7 @@ const empty = (): StoredProvider => ({
   apiBackend: "chat_completions",
   name: "第三方",
   secret: "",
+  setAsDefault: false,
 });
 
 function acceptSecret(secret: string): boolean {
@@ -63,6 +70,7 @@ export function providerStore(home: string) {
             : "chat_completions",
         name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : "第三方",
         secret: typeof parsed.secret === "string" ? parsed.secret : "",
+        setAsDefault: Boolean(parsed.setAsDefault),
       };
     } catch {
       return empty();
@@ -97,6 +105,8 @@ export function providerStore(home: string) {
       keyHint: provider.secret ? hintOf(provider.secret) : "",
       grokConfigPath: grokConfigPath(),
       managedInGrok: content.includes("# >>> oh-my-cursor begin"),
+      setAsDefault: provider.setAsDefault,
+      grokDefaultApplied: grokDefaultIsOurs(content, PROVIDER_LOGICAL_NAME),
     };
   }
 
@@ -108,8 +118,12 @@ export function providerStore(home: string) {
     let content = readGrokConfigFile();
     if (provider.enabled && provider.baseUrl && provider.modelId) {
       content = mergeProviderIntoGrok(content, provider);
+      content = provider.setAsDefault
+        ? setDefaultModelInGrok(content, PROVIDER_LOGICAL_NAME)
+        : removeDefaultModelFromGrok(content);
     } else {
       content = removeProviderFromGrok(content);
+      content = removeDefaultModelFromGrok(content);
     }
     writeGrokConfigFile(content);
   }
@@ -119,6 +133,7 @@ export function providerStore(home: string) {
     baseUrl: string;
     modelId: string;
     apiBackend: ProviderApiBackend;
+    setAsDefault: boolean;
     token?: string;
   }): StoredProvider {
     const current = read();
@@ -129,6 +144,7 @@ export function providerStore(home: string) {
       apiBackend: partial.apiBackend,
       name: current.name || "第三方",
       secret: partial.token && partial.token.length > 0 ? partial.token.trim() : current.secret,
+      setAsDefault: partial.setAsDefault,
     };
     if (next.enabled && (!next.baseUrl || !next.modelId)) {
       throw new Error("invalid_fields");

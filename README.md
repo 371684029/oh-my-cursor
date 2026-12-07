@@ -53,7 +53,7 @@ pnpm start
 2. 在 `~/.grok/config.toml` 写入/更新 `# >>> oh-my-cursor begin` 标记段（`oh-my-cursor-gateway`）。
 3. 启动 `grok` 时注入 `OH_MY_CURSOR_PROVIDER_KEY`；模型名建议 `oh-my-cursor-gateway`（保存时自动补全）。
 
-设置里可 **查看 / 编辑** 整个 `config.toml`（高级）。命令行请填 `grok`（或本机 grok 的完整路径）。
+在设置里保存第三方地址/密钥时会 **自动同步** `config.toml` 标记段；顶栏设置里可 **跳转到 grok 配置页**（`/grok-config`）编辑完整文件。勾选「设为 grok 默认模型」会写入 `[models] default`。命令行请填 `grok`。
 
 也可以放在启动环境里，不要写进仓库或命令参数：
 

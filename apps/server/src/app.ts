@@ -245,6 +245,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
         baseUrl: data.baseUrl,
         modelId: data.modelId,
         apiBackend: data.apiBackend,
+        setAsDefault: data.setAsDefault,
         token: data.token,
       });
     } catch (error) {

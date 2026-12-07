@@ -57,6 +57,7 @@ export function putProvider(body: {
   baseUrl: string;
   modelId: string;
   apiBackend: ProviderApiBackend;
+  setAsDefault: boolean;
   token?: string;
 }): Promise<ProviderResponse> {
   return request("/api/provider", { method: "PUT", body: JSON.stringify(body) });

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import { RouterLink } from "vue-router";
 import type { ProviderApiBackend } from "@oh-my-cursor/protocol";
-import { ApiError, getGrokConfig, getProvider, putGrokConfig, putProvider } from "../api";
+import { ApiError, getProvider, putProvider } from "../api";
 import { readRecentModels, rememberModel } from "../recentModels";
 import { useSessionStore } from "../stores/session";
 
@@ -19,12 +20,8 @@ const providerBaseUrl = ref("");
 const providerModelId = ref("");
 const providerToken = ref("");
 const providerBackend = ref<ProviderApiBackend>("chat_completions");
+const providerSetDefault = ref(false);
 const providerHint = ref("");
-
-const showGrok = ref(false);
-const grokPath = ref("");
-const grokToml = ref("");
-const grokNotice = ref("");
 
 const backends: Array<{ id: ProviderApiBackend; label: string }> = [
   { id: "chat_completions", label: "OpenAI 兼容" },
@@ -45,18 +42,12 @@ async function loadProvider(): Promise<void> {
   providerBaseUrl.value = provider.baseUrl;
   providerModelId.value = provider.modelId;
   providerBackend.value = provider.apiBackend;
+  providerSetDefault.value = provider.setAsDefault;
   providerHint.value = provider.keyHint;
-}
-
-async function loadGrok(): Promise<void> {
-  const grok = await getGrokConfig();
-  grokPath.value = grok.path;
-  grokToml.value = grok.content;
 }
 
 onMounted(() => {
   void loadProvider();
-  void loadGrok();
 });
 
 async function addKeys(): Promise<void> {
@@ -65,18 +56,6 @@ async function addKeys(): Promise<void> {
     await store.saveKey(part);
   }
   token.value = "";
-}
-
-async function saveGrokToml(): Promise<void> {
-  grokNotice.value = "";
-  try {
-    const saved = await putGrokConfig(grokToml.value);
-    grokPath.value = saved.path;
-    grokToml.value = saved.content;
-    grokNotice.value = "已保存配置文件";
-  } catch (caught) {
-    grokNotice.value = caught instanceof ApiError ? caught.message : "保存失败";
-  }
 }
 
 async function save(): Promise<void> {
@@ -94,11 +73,11 @@ async function save(): Promise<void> {
       baseUrl: providerBaseUrl.value,
       modelId: providerModelId.value,
       apiBackend: providerBackend.value,
+      setAsDefault: providerSetDefault.value,
       token: providerToken.value.trim() || undefined,
     });
     providerToken.value = "";
     await loadProvider();
-    await loadGrok();
     await store.refresh();
     emit("close");
   } catch (caught) {
@@ -130,46 +109,11 @@ async function remove(id: string): Promise<void> {
   <div class="backdrop" @click.self="emit('close')">
     <form class="dialog" @submit.prevent="save">
       <h2>设置</h2>
-      <label for="workspace">仓库路径</label>
-      <input id="workspace" v-model="workspaceRoot" autocomplete="off" />
-      <label for="cursor-bin">命令行（第三方建议填 <code>grok</code>）</label>
-      <input id="cursor-bin" v-model="cursorBin" autocomplete="off" placeholder="grok" />
-      <label for="model">模型（第三方启用后一般为 oh-my-cursor-gateway）</label>
-      <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" />
-      <datalist id="recent-models-settings">
-        <option v-for="name in recentModels" :key="name" :value="name" />
-      </datalist>
-
-      <section class="section">
-        <label class="check">
-          <input v-model="providerEnabled" type="checkbox" />
-          使用第三方推理（同步到 grok 配置）
-        </label>
-        <p class="note">保存后会写入本机 <code>~/.grok/config.toml</code> 标记段，并用环境变量注入密钥。</p>
-        <template v-if="providerEnabled">
-          <label for="provider-base">接口地址</label>
-          <input id="provider-base" v-model="providerBaseUrl" placeholder="https://api.example.com/v1" autocomplete="off" />
-          <label for="provider-model">模型 ID</label>
-          <input id="provider-model" v-model="providerModelId" autocomplete="off" />
-          <label for="provider-key">API 密钥</label>
-          <input
-            id="provider-key"
-            v-model="providerToken"
-            type="password"
-            autocomplete="new-password"
-            :placeholder="providerHint ? `已配置 ${providerHint}，留空不改动` : '粘贴密钥'"
-          />
-          <label for="provider-backend">协议</label>
-          <select id="provider-backend" v-model="providerBackend">
-            <option v-for="item in backends" :key="item.id" :value="item.id">{{ item.label }}</option>
-          </select>
-        </template>
-      </section>
 
       <div class="keys">
         <div class="keys-head">
           <label for="cursor-key">CURSOR_API_KEY（可选）</label>
-          <span class="note">官方密钥；与第三方二选一或同时保留</span>
+          <span class="note">官方密钥；可与第三方同时保留</span>
         </div>
         <p v-if="(store.config?.keys.length ?? 0) === 0" class="note">还没有配置</p>
         <ul v-else>
@@ -192,17 +136,46 @@ async function remove(id: string): Promise<void> {
         </div>
       </div>
 
-      <div class="section advanced">
-        <button type="button" class="ghost toggle" @click="showGrok = !showGrok">
-          {{ showGrok ? "收起" : "查看 / 编辑" }} config.toml
-        </button>
-        <template v-if="showGrok">
-          <p class="note mono">{{ grokPath || "~/.grok/config.toml" }}</p>
-          <textarea v-model="grokToml" class="toml" rows="10" spellcheck="false" />
-          <button type="button" class="ghost" @click="saveGrokToml()">仅保存配置文件</button>
-          <p v-if="grokNotice" class="note">{{ grokNotice }}</p>
+      <section class="section">
+        <label class="check">
+          <input v-model="providerEnabled" type="checkbox" />
+          使用第三方推理
+        </label>
+        <p class="note">保存后会<strong>自动写入</strong>本机 <code>~/.grok/config.toml</code> 的 oh-my-cursor 标记段（密钥仅走环境变量，不进文件）。</p>
+        <RouterLink class="link" to="/grok-config" @click="emit('close')">打开 grok 配置页编辑完整 toml →</RouterLink>
+        <template v-if="providerEnabled">
+          <label for="provider-base">接口地址</label>
+          <input id="provider-base" v-model="providerBaseUrl" placeholder="https://api.example.com/v1" autocomplete="off" />
+          <label for="provider-model">模型 ID</label>
+          <input id="provider-model" v-model="providerModelId" autocomplete="off" />
+          <label for="provider-key">API 密钥</label>
+          <input
+            id="provider-key"
+            v-model="providerToken"
+            type="password"
+            autocomplete="new-password"
+            :placeholder="providerHint ? `已配置 ${providerHint}，留空不改动` : '粘贴密钥'"
+          />
+          <label class="check default">
+            <input v-model="providerSetDefault" type="checkbox" />
+            设为 grok 默认模型（写入 <code>[models] default = oh-my-cursor-gateway</code>）
+          </label>
+          <label for="provider-backend">协议</label>
+          <select id="provider-backend" v-model="providerBackend">
+            <option v-for="item in backends" :key="item.id" :value="item.id">{{ item.label }}</option>
+          </select>
         </template>
-      </div>
+      </section>
+
+      <label for="workspace">仓库路径</label>
+      <input id="workspace" v-model="workspaceRoot" autocomplete="off" />
+      <label for="cursor-bin">命令行（第三方建议 <code>grok</code>）</label>
+      <input id="cursor-bin" v-model="cursorBin" autocomplete="off" placeholder="grok" />
+      <label for="model">对话模型名（第三方一般为 oh-my-cursor-gateway）</label>
+      <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" />
+      <datalist id="recent-models-settings">
+        <option v-for="name in recentModels" :key="name" :value="name" />
+      </datalist>
 
       <p v-if="error" class="form-error">{{ error }}</p>
       <div class="row">
@@ -250,8 +223,7 @@ label,
 }
 
 input,
-select,
-textarea {
+select {
   width: 100%;
   background: var(--bg-main);
   border: 1px solid var(--bg-divider);
@@ -261,9 +233,9 @@ textarea {
 }
 
 .section {
-  margin-top: 4px;
-  padding-top: 8px;
+  padding: 10px 0;
   border-top: 1px solid var(--bg-divider);
+  border-bottom: 1px solid var(--bg-divider);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -271,35 +243,34 @@ textarea {
 
 .check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   font-weight: 500;
   color: var(--text);
+  line-height: 1.4;
+}
+
+.check.default {
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 
 .check input {
   width: auto;
+  margin-top: 3px;
 }
 
-.advanced .toggle {
-  align-self: flex-start;
+.link {
+  color: var(--accent);
+  font-size: 14px;
+  text-decoration: none;
 }
 
-.toml {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.45;
-  resize: vertical;
-  min-height: 160px;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+.link:hover {
+  text-decoration: underline;
 }
 
 .keys {
-  margin-top: 4px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -351,5 +322,10 @@ ul {
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.92em;
+}
+
+.note strong {
+  color: var(--text);
+  font-weight: 600;
 }
 </style>

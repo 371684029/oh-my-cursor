@@ -80,6 +80,8 @@ export interface ProviderResponse {
   keyHint: string;
   grokConfigPath: string;
   managedInGrok: boolean;
+  setAsDefault: boolean;
+  grokDefaultApplied: boolean;
 }
 
 export interface GrokConfigResponse {
@@ -191,6 +193,7 @@ export const providerBodySchema = z.object({
   baseUrl: z.string().trim().max(2048),
   modelId: z.string().trim().max(200),
   apiBackend: providerApiBackendSchema.optional().default("chat_completions"),
+  setAsDefault: z.boolean().optional().default(false),
   token: z.string().trim().max(500).optional(),
 });
 

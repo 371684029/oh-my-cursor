@@ -5,6 +5,7 @@ import {
   providerTomlBlock,
   PROVIDER_LOGICAL_NAME,
   removeProviderFromGrok,
+  setDefaultModelInGrok,
 } from "./grokConfig.js";
 import type { StoredProvider } from "./provider.js";
 
@@ -15,6 +16,7 @@ const sample: StoredProvider = {
   apiBackend: "chat_completions",
   name: "第三方",
   secret: "hidden",
+  setAsDefault: false,
 };
 
 describe("grok config merge", () => {
@@ -38,6 +40,12 @@ describe("grok config merge", () => {
     const stripped = removeProviderFromGrok(merged);
     expect(stripped).not.toContain(GROK_MARKER_BEGIN);
     expect(stripped).toContain("keep = true");
+  });
+
+  it("writes a managed default models block", () => {
+    const merged = setDefaultModelInGrok(mergeProviderIntoGrok("", sample), PROVIDER_LOGICAL_NAME);
+    expect(merged).toContain("# >>> oh-my-cursor models begin");
+    expect(merged).toContain(`default = "${PROVIDER_LOGICAL_NAME}"`);
   });
 
   it("escapes quotes in toml strings", () => {
