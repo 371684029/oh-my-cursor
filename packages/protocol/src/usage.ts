@@ -49,5 +49,11 @@ export function formatTokenCount(value: number): string {
 }
 
 export function formatUsageBrief(usage: TokenUsage): string {
-  return `输入 ${formatTokenCount(usage.inputTokens)} · 输出 ${formatTokenCount(usage.outputTokens)}`;
+  const parts = [
+    `输入 ${formatTokenCount(usage.inputTokens)}`,
+    `输出 ${formatTokenCount(usage.outputTokens)}`,
+  ];
+  if (usage.cacheReadTokens > 0) parts.push(`缓存读 ${formatTokenCount(usage.cacheReadTokens)}`);
+  if (usage.cacheWriteTokens > 0) parts.push(`缓存写 ${formatTokenCount(usage.cacheWriteTokens)}`);
+  return parts.join(" · ");
 }

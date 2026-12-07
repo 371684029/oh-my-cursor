@@ -61,6 +61,13 @@ export function deleteSession(id: string): Promise<{ ok: boolean }> {
   return request(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+export function patchSessionTitle(id: string, title: string): Promise<SessionSummary> {
+  return request(`/api/sessions/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ title }),
+  });
+}
+
 export function postMessage(
   id: string,
   body: { text: string; mode: ChatMode; attachmentIds: string[] },

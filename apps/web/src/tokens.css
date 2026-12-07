@@ -125,10 +125,37 @@ textarea:focus-visible {
 }
 
 .title,
+.title-input,
 .brand {
   color: var(--text);
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+button.title {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: text;
+  font: inherit;
+}
+
+button.title:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.title-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  padding: 4px 8px;
+  font: inherit;
 }
 
 .status {
@@ -229,6 +256,17 @@ textarea:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sidebar .name-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  padding: 2px 6px;
+  font: inherit;
 }
 
 .sidebar .when {

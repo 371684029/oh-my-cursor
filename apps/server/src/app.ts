@@ -11,6 +11,7 @@ import {
   interpretCliLine,
   keyBodySchema,
   messageBodySchema,
+  sessionTitleBodySchema,
   type AgentEvent,
   type AttachmentMeta,
   type ChatMode,
@@ -225,6 +226,27 @@ export function createApp(options: AppOptions = {}): RunningApp {
       return;
     }
     res.json(redact(session, secrets()));
+  });
+
+  app.patch("/api/sessions/:id", (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    const parsed = sessionTitleBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "标题无效" });
+      return;
+    }
+    const session = sessions.read(req.params.id);
+    if (!session) {
+      sendJson(res, 404, { message: "找不到会话" });
+      return;
+    }
+    session.title = parsed.data.title;
+    sessions.write(session);
+    const { blocks: _blocks, ...summary } = session;
+    res.json(redact(summary, secrets()));
   });
 
   app.delete("/api/sessions/:id", (req, res) => {

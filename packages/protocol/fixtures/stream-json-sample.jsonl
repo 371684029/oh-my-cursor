@@ -1,0 +1,10 @@
+{"type":"system","subtype":"init","session_id":"cli-fixture-sample","model":"composer-2.5"}
+{"type":"assistant","timestamp_ms":1,"message":{"role":"assistant","content":[{"type":"text","text":"开始"}]}}
+{"type":"assistant","timestamp_ms":2,"message":{"role":"assistant","content":[{"type":"text","text":"处理中"}]}}
+{"type":"tool_call","subtype":"started","call_id":"read-1","tool_call":{"readToolCall":{"args":{"path":"README.md"}}}}
+{"type":"tool_call","subtype":"completed","call_id":"read-1","tool_call":{"readToolCall":{"args":{"path":"README.md"},"result":{"success":{"content":"demo","totalLines":1}}}}}
+{"type":"tool_call","subtype":"started","call_id":"write-1","tool_call":{"writeToolCall":{"args":{"path":"notes.txt"}}}}
+{"type":"tool_call","subtype":"completed","call_id":"write-1","tool_call":{"writeToolCall":{"args":{"path":"notes.txt"},"result":{"success":{"path":"notes.txt","linesCreated":1,"diffString":"@@ -0,0 +1 @@\n+demo\n"}}}}}
+{"type":"assistant","timestamp_ms":3,"model_call_id":"dup","message":{"role":"assistant","content":[{"type":"text","text":"开始"}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"开始处理中"}]}}
+{"type":"result","subtype":"success","duration_ms":900,"usage":{"inputTokens":88,"outputTokens":12,"cacheReadTokens":0,"cacheWriteTokens":0}}

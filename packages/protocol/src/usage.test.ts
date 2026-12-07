@@ -21,4 +21,11 @@ describe("token usage", () => {
     expect(addUsage(left, right).inputTokens).toBe(3);
     expect(formatUsageBrief(right)).toContain("输入");
   });
+
+  it("includes cache tokens when present", () => {
+    const usage = { inputTokens: 1, outputTokens: 2, cacheReadTokens: 1000, cacheWriteTokens: 500 };
+    const brief = formatUsageBrief(usage);
+    expect(brief).toContain("缓存读");
+    expect(brief).toContain("缓存写");
+  });
 });

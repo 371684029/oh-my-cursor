@@ -5,6 +5,7 @@ import { DIFF_DISPLAY_LINES, formatUsageBrief, type ChatMode, type ViewFile, typ
 import { ApiError, listFiles } from "../api";
 import SettingsDialog from "../components/SettingsDialog.vue";
 import { renderMarkdown } from "../markdown";
+import { readRecentModels } from "../recentModels";
 import { useSessionStore } from "../stores/session";
 
 const store = useSessionStore();
@@ -17,6 +18,7 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const modelDraft = ref("");
 const expandedTools = ref<Set<string>>(new Set());
 const diffVisible = ref<Record<string, number>>({});
+const recentModels = ref(readRecentModels());
 
 watch(
   () => store.config?.model,
@@ -139,6 +141,7 @@ function expandDiff(file: ViewFile, index: number): void {
 
 async function saveModel(): Promise<void> {
   await store.saveModel(modelDraft.value);
+  recentModels.value = readRecentModels();
 }
 
 function mentionQuery(text: string): string | null {
@@ -328,7 +331,17 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
           </button>
           <label class="model-inline">
             <span class="sr">模型</span>
-            <input v-model="modelDraft" class="model" placeholder="模型" aria-label="模型" @blur="saveModel" />
+            <input
+              v-model="modelDraft"
+              class="model"
+              placeholder="模型"
+              aria-label="模型"
+              list="recent-models"
+              @blur="saveModel"
+            />
+            <datalist id="recent-models">
+              <option v-for="name in recentModels" :key="name" :value="name" />
+            </datalist>
           </label>
         </div>
         <div v-if="store.pending.length" class="pending">

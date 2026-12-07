@@ -26,12 +26,14 @@ import {
   getHealth,
   getSession,
   listSessions,
+  patchSessionTitle,
   postMessage,
   putConfig,
   removeKey,
   stopSession,
   uploadAttachment,
 } from "../api";
+import { rememberModel } from "../recentModels";
 
 const STORAGE_KEY = "oh-my-cursor-session";
 
@@ -294,11 +296,26 @@ export const useSessionStore = defineStore("session", () => {
   async function saveModel(model: string): Promise<void> {
     const current = config.value;
     if (!current) return;
+    const trimmed = model.trim();
     await saveConfig({
       workspaceRoot: current.workspaceRoot,
       cursorBin: current.cursorBin,
-      model: model.trim(),
+      model: trimmed,
     });
+    rememberModel(trimmed);
+  }
+
+  async function renameSession(id: string, next: string): Promise<void> {
+    const trimmed = next.trim();
+    if (!trimmed) return;
+    const summary = await patchSessionTitle(id, trimmed);
+    if (sessionId.value === id) title.value = summary.title || trimmed;
+    await loadSessions();
+  }
+
+  async function renameTitle(next: string): Promise<void> {
+    if (!sessionId.value) return;
+    await renameSession(sessionId.value, next);
   }
 
   function transcriptText(): string {
@@ -374,6 +391,8 @@ export const useSessionStore = defineStore("session", () => {
     saveKey,
     deleteKey,
     saveModel,
+    renameTitle,
+    renameSession,
     copyTranscript,
     exportSessionJson,
   };

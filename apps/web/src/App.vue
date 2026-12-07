@@ -8,6 +8,9 @@ import { useSessionStore } from "./stores/session";
 const route = useRoute();
 const store = useSessionStore();
 const drawer = ref(false);
+const titleEditing = ref(false);
+const titleDraft = ref("");
+const titleInput = ref<HTMLInputElement | null>(null);
 const isLogs = computed(() => route.path.startsWith("/logs"));
 const statusTitle = computed(() => {
   const count = store.health?.keyCount ?? 0;
@@ -36,6 +39,38 @@ function onSearchKey(event: KeyboardEvent): void {
     document.querySelector<HTMLInputElement>("[data-testid=session-search]")?.focus();
   }, 0);
 }
+
+function startTitleEdit(): void {
+  if (!store.sessionId) return;
+  titleDraft.value = store.title;
+  titleEditing.value = true;
+  window.setTimeout(() => titleInput.value?.select(), 0);
+}
+
+async function commitTitleEdit(): Promise<void> {
+  if (!titleEditing.value) return;
+  titleEditing.value = false;
+  const next = titleDraft.value.trim();
+  if (!next || next === store.title) return;
+  try {
+    await store.renameTitle(next);
+  } catch {
+    titleDraft.value = store.title;
+  }
+}
+
+function onTitleKeydown(event: KeyboardEvent): void {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void commitTitleEdit();
+    return;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    titleEditing.value = false;
+    titleDraft.value = store.title;
+  }
+}
 </script>
 
 <template>
@@ -57,7 +92,29 @@ function onSearchKey(event: KeyboardEvent): void {
         <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
           会话
         </button>
-        <span class="title">{{ store.title }}</span>
+        <input
+          v-if="titleEditing"
+          ref="titleInput"
+          v-model="titleDraft"
+          class="title-input"
+          type="text"
+          maxlength="80"
+          data-testid="session-title-input"
+          aria-label="会话标题"
+          @blur="commitTitleEdit()"
+          @keydown="onTitleKeydown"
+        />
+        <button
+          v-else
+          type="button"
+          class="title"
+          data-testid="session-title"
+          :disabled="!store.sessionId"
+          :title="store.sessionId ? '点击重命名' : ''"
+          @click="startTitleEdit()"
+        >
+          {{ store.title }}
+        </button>
         <button type="button" class="ghost" @click="store.copyTranscript()">复制对话</button>
         <button type="button" class="ghost" @click="store.exportSessionJson()">导出 JSON</button>
         <router-link class="ghost" to="/logs">

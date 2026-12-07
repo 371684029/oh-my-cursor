@@ -5,6 +5,7 @@ export function contextLimit(model: string): number | null {
   const name = model.trim().toLowerCase();
   if (!name) return DEFAULT_LIMIT;
   if (name.startsWith("composer") || name.startsWith("claude")) return DEFAULT_LIMIT;
+  if (name.startsWith("grok") || name.startsWith("cursor-grok")) return DEFAULT_LIMIT;
   if (name.startsWith("gpt") || name.startsWith("gemini")) return LARGE_LIMIT;
   return null;
 }

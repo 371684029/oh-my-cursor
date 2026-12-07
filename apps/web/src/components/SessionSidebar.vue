@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { ApiError } from "../api";
 import { useSessionStore } from "../stores/session";
 
 defineProps<{ open: boolean }>();
@@ -11,6 +12,8 @@ const route = useRoute();
 const router = useRouter();
 const query = ref("");
 const notice = ref("");
+const editingId = ref<string | null>(null);
+const editDraft = ref("");
 
 const repoName = computed(() => {
   const root = store.config?.workspaceRoot ?? "";
@@ -35,7 +38,43 @@ function relativeTime(iso: string): string {
   return `${Math.floor(hours / 24)}天`;
 }
 
+function startRename(id: string, current: string, event: Event): void {
+  event.stopPropagation();
+  editingId.value = id;
+  editDraft.value = current || "未命名";
+}
+
+async function commitRename(id: string): Promise<void> {
+  if (editingId.value !== id) return;
+  editingId.value = null;
+  const next = editDraft.value.trim();
+  if (!next) return;
+  notice.value = "";
+  try {
+    await store.renameSession(id, next);
+  } catch (caught) {
+    notice.value = caught instanceof ApiError ? caught.message : "重命名失败";
+  }
+}
+
+function cancelRename(): void {
+  editingId.value = null;
+}
+
+function onRenameKeydown(id: string, event: KeyboardEvent): void {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void commitRename(id);
+    return;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    cancelRename();
+  }
+}
+
 async function choose(id: string): Promise<void> {
+  if (editingId.value) return;
   notice.value = "";
   const blocked = await store.openSession(id);
   if (blocked) {
@@ -74,7 +113,26 @@ async function remove(id: string, event: Event): Promise<void> {
       data-testid="session-row"
       @click="choose(session.id)"
     >
-      <span class="name">{{ session.title || "未命名" }}</span>
+      <input
+        v-if="editingId === session.id"
+        v-model="editDraft"
+        class="name-input"
+        type="text"
+        maxlength="80"
+        data-testid="session-rename-input"
+        @click.stop
+        @blur="commitRename(session.id)"
+        @keydown="onRenameKeydown(session.id, $event)"
+      />
+      <span
+        v-else
+        class="name"
+        :title="'双击重命名'"
+        data-testid="session-row-title"
+        @dblclick="startRename(session.id, session.title || '未命名', $event)"
+      >
+        {{ session.title || "未命名" }}
+      </span>
       <span v-if="session.status === 'running'" class="when">进行中</span>
       <span v-else class="when">{{ relativeTime(session.updatedAt) }}</span>
       <span class="remove" title="删除" @click="remove(session.id, $event)">×</span>

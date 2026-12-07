@@ -151,6 +151,10 @@ export const configBodySchema = z.object({
   model: z.string().max(100).optional().default(""),
 });
 
+export const sessionTitleBodySchema = z.object({
+  title: z.string().trim().min(1, "标题不能为空").max(80, "标题过长"),
+});
+
 export const keyBodySchema = z.object({
   token: z
     .string()

@@ -682,6 +682,52 @@ describe("gateway", () => {
     expect(session.blocks.some((block) => block.kind === "event" && block.event.type === "usage.reported")).toBe(true);
   });
 
+  it("renames a session and keeps a custom title on later messages", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const bad = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "   " }),
+    });
+    expect(bad.status).toBe(400);
+    const renamed = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "  我的规划  " }),
+    });
+    expect(renamed.status).toBe(200);
+    expect(await renamed.json()).toMatchObject({ id: created.id, title: "我的规划" });
+    const listed = (await fetch(`http://127.0.0.1:${port}/api/sessions`).then((res) => res.json())) as Array<
+      Record<string, unknown>
+    >;
+    expect(listed.find((item) => item.id === created.id)?.title).toBe("我的规划");
+    await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "这条不该改标题" }),
+    });
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+    const after = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    expect(after.title).toBe("我的规划");
+  });
+
   it("deletes a session but refuses while it is running", async () => {
     process.env.CURSOR_API_KEY = secret;
     process.env.CURSOR_CLI_BIN = `node ${fixture}`;
