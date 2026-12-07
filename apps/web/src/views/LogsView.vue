@@ -116,8 +116,11 @@ watch([selectedId, kind], () => void load());
         :class="{ active: run.id === selectedId }"
         @click="choose(run.id)"
       >
-        <span>{{ formatTime(run.time) }}</span>
-        <span class="run-status">{{ run.status }}</span>
+        <span class="run-meta">
+          <span>{{ formatTime(run.time) }}</span>
+          <span class="run-status">{{ run.status }}</span>
+        </span>
+        <span class="run-id" :title="run.id">{{ run.id }}</span>
       </button>
     </aside>
     <div class="records">
@@ -163,7 +166,7 @@ watch([selectedId, kind], () => void load());
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
 }
 
 .runs,
@@ -180,12 +183,28 @@ watch([selectedId, kind], () => void load());
   width: 100%;
   min-height: 44px;
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   padding: 10px 16px;
   background: transparent;
   border: 0;
   text-align: left;
+  color: inherit;
+}
+
+.run-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  word-break: break-all;
 }
 
 .run:hover {
