@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AttachmentMeta } from "@oh-my-cursor/protocol";
+import { writeFileAtomic } from "./store.js";
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -42,9 +43,7 @@ export function attachmentStore(home: string) {
   }
 
   function writeIndex(items: StoredAttachment[]): void {
-    fs.mkdirSync(home, { recursive: true });
-    fs.writeFileSync(indexPath, `${JSON.stringify({ items }, null, 2)}\n`, { mode: 0o600 });
-    fs.chmodSync(indexPath, 0o600);
+    writeFileAtomic(indexPath, `${JSON.stringify({ items }, null, 2)}\n`, 0o600);
   }
 
   return {
@@ -83,6 +82,16 @@ export function attachmentStore(home: string) {
       fs.rmSync(found.path, { force: true });
       writeIndex(items.filter((item) => item.id !== id));
       return true;
+    },
+    removeBySession(sessionId: string): number {
+      const items = readIndex();
+      const removed = items.filter((item) => item.sessionId === sessionId);
+      if (removed.length === 0) return 0;
+      for (const item of removed) {
+        fs.rmSync(item.path, { force: true });
+      }
+      writeIndex(items.filter((item) => item.sessionId !== sessionId));
+      return removed.length;
     },
   };
 }

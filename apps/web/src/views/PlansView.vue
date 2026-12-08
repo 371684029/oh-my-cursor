@@ -61,12 +61,21 @@ function choose(id: string): void {
   void router.push({ path: `/plans/${id}`, query });
 }
 
-async function save(): Promise<void> {
+async function save(options: { exitEdit?: boolean } = {}): Promise<void> {
   if (!detail.value || detail.value.status !== "draft") return;
+  const exitEdit = options.exitEdit ?? false;
+  const trimmedTitle = titleDraft.value.trim();
+  const changed = trimmedTitle !== detail.value.title || bodyDraft.value !== detail.value.body;
+  if (!changed) {
+    if (exitEdit) editing.value = false;
+    return;
+  }
   notice.value = "";
   try {
-    detail.value = await patchPlan(detail.value.id, { title: titleDraft.value, body: bodyDraft.value });
-    editing.value = false;
+    detail.value = await patchPlan(detail.value.id, { title: trimmedTitle || detail.value.title, body: bodyDraft.value });
+    titleDraft.value = detail.value.title;
+    bodyDraft.value = detail.value.body;
+    if (exitEdit) editing.value = false;
     await loadList();
     notice.value = "已保存";
   } catch (caught) {
@@ -115,7 +124,7 @@ onMounted(() => {
   void loadDetail();
   timer = window.setInterval(() => {
     void loadList();
-    void loadDetail();
+    if (!editing.value) void loadDetail();
   }, 2000);
 });
 onUnmounted(() => window.clearInterval(timer));
@@ -160,13 +169,13 @@ watch([selectedId, sessionFilter], () => {
       <div v-if="detail && editing" class="editor">
         <label>
           标题
-          <input v-model="titleDraft" type="text" maxlength="80" @blur="save()" />
+          <input v-model="titleDraft" type="text" maxlength="80" @blur="save({ exitEdit: false })" />
         </label>
         <label>
           正文
-          <textarea v-model="bodyDraft" rows="16" @blur="save()" />
+          <textarea v-model="bodyDraft" rows="16" @blur="save({ exitEdit: false })" />
         </label>
-        <button type="button" class="ghost" @click="save()">保存</button>
+        <button type="button" class="ghost" @click="save({ exitEdit: true })">保存</button>
       </div>
       <article v-else-if="detail" class="markdown" v-html="renderMarkdown(detail.body)" />
     </div>

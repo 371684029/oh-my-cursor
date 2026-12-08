@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { planTitle, type PlanDetail, type PlanStatus, type PlanSummary } from "@oh-my-cursor/protocol";
+import { writeFileAtomic } from "./store.js";
 
 function readJson(file: string): PlanDetail | null {
   try {
@@ -36,10 +37,7 @@ export function planStore(home: string) {
       return readJson(fileOf(id));
     },
     write(plan: PlanDetail): void {
-      fs.mkdirSync(dir, { recursive: true });
-      const file = fileOf(plan.id);
-      fs.writeFileSync(file, `${JSON.stringify(plan, null, 2)}\n`, { mode: 0o600 });
-      fs.chmodSync(file, 0o600);
+      writeFileAtomic(fileOf(plan.id), `${JSON.stringify(plan, null, 2)}\n`, 0o600);
     },
     list(sessionId?: string): PlanSummary[] {
       if (!fs.existsSync(dir)) return [];
@@ -58,6 +56,18 @@ export function planStore(home: string) {
       const next = { ...plan, status, updatedAt: new Date().toISOString() };
       this.write(next);
       return next;
+    },
+    recoverRunning(): number {
+      if (!fs.existsSync(dir)) return 0;
+      let recovered = 0;
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith(".json")) continue;
+        const plan = readJson(path.join(dir, name));
+        if (!plan || plan.status !== "running") continue;
+        this.write({ ...plan, status: "draft", updatedAt: new Date().toISOString() });
+        recovered += 1;
+      }
+      return recovered;
     },
   };
 }

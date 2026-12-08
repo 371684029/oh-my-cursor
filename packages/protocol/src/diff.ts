@@ -12,6 +12,8 @@ export interface FileDiff {
   removed: number;
   lines: DiffLine[];
   truncated?: boolean;
+  section?: "staged" | "unstaged";
+  untracked?: boolean;
 }
 
 export const DIFF_DISPLAY_LINES = 200;
@@ -195,4 +197,30 @@ export function sessionDiffFiles(blocks: Block[]): FileDiff[] {
     });
   }
   return files;
+}
+
+const REFERENCE_MAX_LINES = 60;
+const REFERENCE_MAX_CHARS = 6000;
+
+export function formatDiffReference(file: FileDiff, selectedIndices?: number[]): string {
+  const uniqueSorted =
+    selectedIndices && selectedIndices.length > 0
+      ? [...new Set(selectedIndices)]
+          .filter((index) => Number.isInteger(index) && index >= 0 && index < file.lines.length)
+          .sort((a, b) => a - b)
+      : [];
+  const chosen =
+    uniqueSorted.length > 0
+      ? uniqueSorted.slice(0, REFERENCE_MAX_LINES).map((index) => file.lines[index]!)
+      : file.lines.slice(0, REFERENCE_MAX_LINES);
+  const rawBody = chosen
+    .map((line) => `${line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}${line.text}`)
+    .join("\n");
+  const clipped = rawBody.length > REFERENCE_MAX_CHARS ? `${rawBody.slice(0, REFERENCE_MAX_CHARS)}\n…（已截断）` : rawBody;
+  const header =
+    uniqueSorted.length > 0
+      ? `请参考 @${file.path} 中选中的改动片段（共 ${uniqueSorted.length} 行）并帮我调整：`
+      : `请参考 @${file.path} 的以下改动并帮我调整：`;
+  if (!clipped) return `${header}\n`;
+  return `${header}\n\n\`\`\`diff\n${clipped}\n\`\`\`\n`;
 }

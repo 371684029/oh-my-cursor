@@ -1,16 +1,19 @@
 {
   "name": "@oh-my-cursor/web",
-  "version": "0.12.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vue-tsc -p tsconfig.json --noEmit && vite build",
+    "test": "vitest run --environment node",
     "typecheck": "vue-tsc -p tsconfig.json --noEmit",
-    "preview": "vite preview --host 127.0.0.1 --port 5173 --strictPort"
+    "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "dependencies": {
-    "@oh-my-cursor/protocol": "workspace:*",
+    "@oh-my-cursor/protocol": "*",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
     "lucide-vue-next": "^0.544.0",
     "markdown-it": "^14.1.0",
     "pinia": "^3.0.3",
@@ -22,6 +25,7 @@
     "@vitejs/plugin-vue": "^6.0.1",
     "typescript": "^5.9.3",
     "vite": "^7.1.9",
+    "vitest": "^3.2.4",
     "vue-tsc": "^3.1.1"
   }
 }

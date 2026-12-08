@@ -1,6 +1,53 @@
+const DANGEROUS_PAIRED_TAGS =
+  /<(script|iframe|object|embed|style|svg|math|form|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+const DANGEROUS_OPEN_OR_VOID_TAGS =
+  /<\/?(script|iframe|object|embed|style|svg|math|form|base|meta|link|noscript)\b[^>]*\/?>/gi;
+
+const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+function decodeEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#([0-9]+);?/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&colon;/gi, ":")
+    .replace(/&tab;/gi, "\t")
+    .replace(/&newline;/gi, "\n");
+}
+
+export function isSafeUrl(raw: string): boolean {
+  const cleaned = decodeEntities(raw).replace(/[\u0000-\u0020\u007f]+/g, "").trim();
+  if (!cleaned) return true;
+  if (cleaned.startsWith("#") || cleaned.startsWith("/") || cleaned.startsWith("./") || cleaned.startsWith("../")) {
+    return !cleaned.startsWith("//");
+  }
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned);
+  if (!schemeMatch) return true;
+  return SAFE_PROTOCOLS.has(`${schemeMatch[1]!.toLowerCase()}:`);
+}
+
 export function sanitizeHtml(html: string): string {
-  return html
-    .replace(/<(script|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
-    .replace(/\s(href|src)\s*=\s*(['"])\s*javascript:[^'"]*\2/gi, ' $1="#"')
-    .replace(/\son\w+\s*=/gi, " data-blocked=");
+  let out = html;
+  let prev = "";
+  // Loop to defeat nested/reconstructed tag patterns such as <scr<script>ipt>
+  while (out !== prev) {
+    prev = out;
+    out = out.replace(DANGEROUS_PAIRED_TAGS, "").replace(DANGEROUS_OPEN_OR_VOID_TAGS, "");
+  }
+
+  // Strip inline event handlers (quoted and unquoted)
+  out = out
+    .replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, " data-blocked=\"1\"")
+    .replace(/\s+on[a-z0-9_-]+\s*=/gi, " data-blocked=");
+
+  // Validate href / src / action / formaction URL attributes
+  out = out.replace(
+    /\s(href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (full, attr: string, doubleQ?: string, singleQ?: string, bare?: string) => {
+      const value = doubleQ ?? singleQ ?? bare ?? "";
+      if (isSafeUrl(value)) return full;
+      return ` ${attr}="#"`;
+    },
+  );
+
+  return out;
 }

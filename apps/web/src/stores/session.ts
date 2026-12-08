@@ -33,6 +33,7 @@ import {
   stopSession,
   uploadAttachment,
 } from "../api";
+import { deriveConnectionState } from "../connection";
 import { rememberModel } from "../recentModels";
 import { downloadSessionJson, transcriptFromBlocks } from "../transcript";
 
@@ -58,11 +59,10 @@ export const useSessionStore = defineStore("session", () => {
 
   const view = computed(() => blocksToView(blocks.value));
   const busy = computed(() => status.value === "running");
-  const connection = computed(() => {
-    if (!health.value) return "未连接";
-    if (!health.value.keyConfigured) return "未配置密钥";
-    return "已连接";
-  });
+  const connectionState = computed(() => deriveConnectionState(health.value));
+  const connection = computed(() => connectionState.value.label);
+  const connectionLive = computed(() => connectionState.value.live);
+  const connectionTitle = computed(() => connectionState.value.title);
 
   function remember(id: string | null): void {
     sessionId.value = id;
@@ -353,6 +353,8 @@ export const useSessionStore = defineStore("session", () => {
     othersRunning,
     busy,
     connection,
+    connectionLive,
+    connectionTitle,
     refresh,
     restore,
     newChat,

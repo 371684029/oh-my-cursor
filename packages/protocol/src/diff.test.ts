@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block } from "./types.js";
-import { diffTexts, fileChangeFromTool, parseGitDiff, parseUnifiedDiff, sessionDiffFiles } from "./diff.js";
+import { diffTexts, fileChangeFromTool, formatDiffReference, parseGitDiff, parseUnifiedDiff, sessionDiffFiles } from "./diff.js";
 
 describe("file diffs", () => {
   it("colors a unified diff as adds, deletes, and context", () => {
@@ -74,5 +74,27 @@ index 111..222 100644
       },
     ];
     expect(sessionDiffFiles(blocks).map((file) => file.op)).toEqual(["create", "modify"]);
+  });
+
+  it("formats whole-file and selected-line diff references for chat rework", () => {
+    const file = {
+      path: "src/app.ts",
+      op: "modify" as const,
+      added: 1,
+      removed: 1,
+      lines: [
+        { kind: "ctx" as const, text: "const a = 1;" },
+        { kind: "del" as const, text: "const b = 2;" },
+        { kind: "add" as const, text: "const b = 3;" },
+      ],
+    };
+    const full = formatDiffReference(file);
+    expect(full).toContain("@src/app.ts");
+    expect(full).toContain("```diff\n const a = 1;\n-const b = 2;\n+const b = 3;\n```");
+
+    const partial = formatDiffReference(file, [2, 1, 99, 2]);
+    expect(partial).toContain("共 2 行");
+    expect(partial).toContain("-const b = 2;\n+const b = 3;");
+    expect(partial).not.toContain("const a = 1;");
   });
 });

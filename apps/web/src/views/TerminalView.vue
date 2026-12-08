@@ -1,82 +1,501 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import "@xterm/xterm/css/xterm.css";
+import type { FitAddon } from "@xterm/addon-fit";
+import type { Terminal } from "@xterm/xterm";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ApiError, runTerminal } from "../api";
 
 interface Entry {
   command: string;
   output: string;
-  exitCode: number;
+  exitCode: number | null;
+  stopped?: boolean;
 }
+
+type TermMode = "connecting" | "pty" | "stream" | "exited";
 
 interface Term {
   id: number;
   title: string;
+  mode: TermMode;
+  notice: string;
   draft: string;
   busy: boolean;
   entries: Entry[];
+}
+
+interface PtyRuntime {
+  term: Terminal;
+  fit: FitAddon;
+  observer: ResizeObserver;
 }
 
 const shortcuts = ["git status --short", "git diff --stat", "ls"];
 let seq = 1;
 
 function createTerm(id: number): Term {
-  return { id, title: `终端 ${id}`, draft: "", busy: false, entries: [] };
+  return {
+    id,
+    title: `终端 ${id}`,
+    mode: "connecting",
+    notice: "",
+    draft: "",
+    busy: false,
+    entries: [],
+  };
 }
 
 const terms = ref<Term[]>([createTerm(1)]);
 const activeId = ref(1);
 const pane = ref<HTMLElement | null>(null);
+const autoFollow = ref(true);
+const sockets = new Map<number, WebSocket>();
+const containers = new Map<number, HTMLElement>();
+const runtimes = new Map<number, PtyRuntime>();
 const active = computed(() => terms.value.find((term) => term.id === activeId.value) ?? terms.value[0]);
 
-function addTerm(): void {
+function setContainerRef(id: number, el: unknown): void {
+  if (el instanceof HTMLElement) {
+    containers.set(id, el);
+  } else {
+    containers.delete(id);
+  }
+}
+
+function wsEndpoint(): string {
+  const protocol = location.protocol === "https:" ? "wss" : "ws";
+  return `${protocol}://${location.host}/ws/terminal`;
+}
+
+function onScreenScroll(): void {
+  const el = pane.value;
+  if (!el) return;
+  autoFollow.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+}
+
+function closeSocket(id: number): void {
+  const ws = sockets.get(id);
+  if (!ws) return;
+  sockets.delete(id);
+  try {
+    ws.close();
+  } catch {
+    // Ignore close errors on already-closed sockets.
+  }
+}
+
+function disposePtyRuntime(id: number): void {
+  const runtime = runtimes.get(id);
+  if (!runtime) return;
+  runtimes.delete(id);
+  try {
+    runtime.observer.disconnect();
+  } catch {
+    // Ignore
+  }
+  try {
+    runtime.term.dispose();
+  } catch {
+    // Ignore
+  }
+}
+
+async function ensurePtyRuntime(id: number): Promise<PtyRuntime | null> {
+  const existing = runtimes.get(id);
+  if (existing) return existing;
+  await nextTick();
+  const host = containers.get(id);
+  if (!host) return null;
+
+  const [{ Terminal: XTerm }, { FitAddon: XFitAddon }] = await Promise.all([
+    import("@xterm/xterm"),
+    import("@xterm/addon-fit"),
+  ]);
+
+  const term = new XTerm({
+    cursorBlink: true,
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    fontSize: 14,
+    lineHeight: 1.35,
+    scrollback: 5000,
+    theme: {
+      background: "#070b14",
+      foreground: "#e6edf3",
+      cursor: "#3ec8ff",
+      selectionBackground: "rgba(62, 200, 255, 0.28)",
+      black: "#0d1524",
+      red: "#ff7b72",
+      green: "#7ee787",
+      yellow: "#e3b341",
+      blue: "#5ec4ff",
+      magenta: "#d2a8ff",
+      cyan: "#39c5cf",
+      white: "#e6edf3",
+      brightBlack: "#6e7681",
+      brightRed: "#ffa198",
+      brightGreen: "#56d364",
+      brightYellow: "#f2cc60",
+      brightBlue: "#79c0ff",
+      brightMagenta: "#e2c5ff",
+      brightCyan: "#56d4dd",
+      brightWhite: "#ffffff",
+    },
+  });
+  const fit = new XFitAddon();
+  term.loadAddon(fit);
+  term.open(host);
+  fit.fit();
+
+  term.onData((data) => {
+    const ws = sockets.get(id);
+    if (ws && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: "input", data }));
+    }
+  });
+
+  const sendResize = (): void => {
+    if (host.offsetWidth === 0 || host.offsetHeight === 0) return;
+    fit.fit();
+    const ws = sockets.get(id);
+    if (ws && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    }
+  };
+
+  const observer = new ResizeObserver(() => {
+    sendResize();
+  });
+  observer.observe(host);
+
+  const runtime: PtyRuntime = { term, fit, observer };
+  runtimes.set(id, runtime);
+  return runtime;
+}
+
+async function connectPty(term: Term): Promise<void> {
+  closeSocket(term.id);
+  term.mode = "connecting";
+  term.notice = "";
+
+  const runtime = await ensurePtyRuntime(term.id);
+  if (!runtime) {
+    term.mode = "stream";
+    return;
+  }
+
+  let opened = false;
+  let settled = false;
+
+  try {
+    const ws = new WebSocket(wsEndpoint());
+    sockets.set(term.id, ws);
+
+    ws.onopen = () => {
+      opened = true;
+      runtime.fit.fit();
+      ws.send(JSON.stringify({ type: "open", cols: runtime.term.cols || 100, rows: runtime.term.rows || 30 }));
+    };
+
+    ws.onmessage = (event) => {
+      if (sockets.get(term.id) !== ws) return;
+      let frame: {
+        type?: string;
+        mode?: string;
+        reason?: string;
+        data?: string;
+        exitCode?: number;
+        message?: string;
+      };
+      try {
+        frame = JSON.parse(String(event.data)) as typeof frame;
+      } catch {
+        return;
+      }
+
+      if (frame.type === "ready") {
+        if (frame.mode === "pty") {
+          term.mode = "pty";
+          term.notice = "";
+          if (activeId.value === term.id) {
+            runtime.fit.fit();
+            runtime.term.focus();
+          }
+        } else {
+          settled = true;
+          term.mode = "stream";
+          term.notice = frame.reason || "当前环境不支持交互式 PTY，已切换为流式命令模式";
+          closeSocket(term.id);
+          disposePtyRuntime(term.id);
+        }
+        return;
+      }
+
+      if (frame.type === "chunk" && typeof frame.data === "string") {
+        runtime.term.write(frame.data);
+        return;
+      }
+
+      if (frame.type === "error") {
+        term.notice = frame.message || "终端连接失败";
+        if (term.mode === "connecting") {
+          settled = true;
+          term.mode = "stream";
+          closeSocket(term.id);
+          disposePtyRuntime(term.id);
+        } else {
+          runtime.term.writeln(`\r\n[错误] ${term.notice}`);
+        }
+        return;
+      }
+
+      if (frame.type === "exit") {
+        settled = true;
+        term.mode = "exited";
+        const code = typeof frame.exitCode === "number" ? frame.exitCode : 0;
+        runtime.term.writeln(`\r\n[进程已退出，退出码 ${code}]`);
+        closeSocket(term.id);
+      }
+    };
+
+    ws.onerror = () => {
+      if (settled) return;
+      if (!opened) {
+        settled = true;
+        term.mode = "stream";
+        term.notice = "交互式终端连接失败，已切换为流式命令模式";
+        closeSocket(term.id);
+        disposePtyRuntime(term.id);
+      }
+    };
+
+    ws.onclose = () => {
+      if (sockets.get(term.id) === ws) sockets.delete(term.id);
+      if (settled) return;
+      settled = true;
+      if (term.mode === "pty") {
+        term.mode = "exited";
+        runtime.term.writeln("\r\n[终端连接已断开]");
+      } else if (term.mode === "connecting") {
+        term.mode = "stream";
+        disposePtyRuntime(term.id);
+      }
+    };
+  } catch {
+    term.mode = "stream";
+    disposePtyRuntime(term.id);
+  }
+}
+
+async function addTerm(): Promise<void> {
   seq += 1;
-  terms.value.push(createTerm(seq));
-  activeId.value = seq;
+  const created = createTerm(seq);
+  terms.value.push(created);
+  activeId.value = created.id;
+  autoFollow.value = true;
+  await nextTick();
+  void connectPty(created);
 }
 
 function closeTerm(id: number): void {
   if (terms.value.length === 1) return;
+  closeSocket(id);
+  disposePtyRuntime(id);
   const index = terms.value.findIndex((term) => term.id === id);
   terms.value = terms.value.filter((term) => term.id !== id);
-  if (activeId.value === id) activeId.value = terms.value[Math.max(0, index - 1)]?.id ?? terms.value[0].id;
+  if (activeId.value === id) activeId.value = terms.value[Math.max(0, index - 1)]?.id ?? terms.value[0]!.id;
 }
 
 async function scroll(): Promise<void> {
+  if (!autoFollow.value) return;
   await nextTick();
   if (pane.value) pane.value.scrollTop = pane.value.scrollHeight;
 }
 
-async function run(command = active.value?.draft ?? ""): Promise<void> {
+function stop(term = active.value): void {
+  if (!term) return;
+  const ws = sockets.get(term.id);
+  if (ws && ws.readyState === ws.OPEN) {
+    ws.send(JSON.stringify({ type: "stop" }));
+  }
+  if (term.mode === "pty") {
+    runtimes.get(term.id)?.term.focus();
+  }
+}
+
+function clearActive(): void {
   const term = active.value;
-  const text = command.trim();
-  if (!term || !text || term.busy) return;
-  term.busy = true;
-  term.draft = "";
+  if (!term) return;
+  if (term.mode === "pty" || term.mode === "exited") {
+    runtimes.get(term.id)?.term.clear();
+    runtimes.get(term.id)?.term.focus();
+  } else {
+    term.entries = [];
+  }
+}
+
+function reconnectActive(): void {
+  const term = active.value;
+  if (!term) return;
+  runtimes.get(term.id)?.term.clear();
+  void connectPty(term);
+}
+
+function runShortcut(command: string): void {
+  const term = active.value;
+  if (!term) return;
+  if (term.mode === "pty") {
+    const ws = sockets.get(term.id);
+    if (ws && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: "input", data: `${command}\r` }));
+      runtimes.get(term.id)?.term.focus();
+    }
+    return;
+  }
+  if (term.mode === "stream") {
+    void runStream(command);
+  }
+}
+
+async function runFallbackHttp(term: Term, entry: Entry, text: string): Promise<void> {
   try {
     const result = await runTerminal(text);
-    term.entries.push({
-      command: text,
-      output: result.output || (result.timedOut ? "命令超时" : ""),
-      exitCode: result.exitCode,
-    });
+    entry.output = result.output || (result.timedOut ? "命令超时" : "");
+    entry.exitCode = result.exitCode;
   } catch (caught) {
-    term.entries.push({ command: text, output: caught instanceof ApiError ? caught.message : "命令失败", exitCode: 1 });
+    entry.output = caught instanceof ApiError ? caught.message : "命令失败";
+    entry.exitCode = 1;
   } finally {
     term.busy = false;
     if (activeId.value === term.id) await scroll();
   }
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    void run();
+async function runStream(command = active.value?.draft ?? ""): Promise<void> {
+  const term = active.value;
+  const text = command.trim();
+  if (!term || !text || term.busy) return;
+  term.busy = true;
+  term.draft = "";
+  autoFollow.value = true;
+  const entry: Entry = { command: text, output: "", exitCode: null };
+  term.entries.push(entry);
+  if (activeId.value === term.id) await scroll();
+
+  let opened = false;
+  let settled = false;
+
+  try {
+    closeSocket(term.id);
+    const ws = new WebSocket(wsEndpoint());
+    sockets.set(term.id, ws);
+
+    ws.onopen = () => {
+      opened = true;
+      ws.send(JSON.stringify({ type: "run", command: text }));
+    };
+
+    ws.onmessage = (event) => {
+      if (sockets.get(term.id) !== ws) return;
+      let frame: { type?: string; data?: string; exitCode?: number; timedOut?: boolean; stopped?: boolean; message?: string };
+      try {
+        frame = JSON.parse(String(event.data)) as typeof frame;
+      } catch {
+        return;
+      }
+      if (frame.type === "chunk" && typeof frame.data === "string") {
+        entry.output += frame.data;
+        if (activeId.value === term.id) void scroll();
+        return;
+      }
+      if (frame.type === "error") {
+        settled = true;
+        entry.output += (entry.output ? "\n" : "") + (frame.message || "命令失败");
+        entry.exitCode = 1;
+        term.busy = false;
+        closeSocket(term.id);
+        if (activeId.value === term.id) void scroll();
+        return;
+      }
+      if (frame.type === "exit") {
+        settled = true;
+        if (!entry.output && frame.timedOut) entry.output = "命令超时";
+        entry.exitCode = typeof frame.exitCode === "number" ? frame.exitCode : 0;
+        entry.stopped = Boolean(frame.stopped);
+        term.busy = false;
+        closeSocket(term.id);
+        if (activeId.value === term.id) void scroll();
+      }
+    };
+
+    ws.onerror = () => {
+      if (settled) return;
+      closeSocket(term.id);
+      if (!opened) {
+        settled = true;
+        void runFallbackHttp(term, entry, text);
+      }
+    };
+
+    ws.onclose = () => {
+      if (sockets.get(term.id) === ws) sockets.delete(term.id);
+      if (settled) return;
+      settled = true;
+      if (!opened) {
+        void runFallbackHttp(term, entry, text);
+        return;
+      }
+      entry.output += (entry.output ? "\n" : "") + "连接已断开";
+      entry.exitCode = 1;
+      term.busy = false;
+      if (activeId.value === term.id) void scroll();
+    };
+  } catch {
+    void runFallbackHttp(term, entry, text);
   }
 }
+
+function onStreamKeydown(event: KeyboardEvent): void {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void runStream();
+    return;
+  }
+  if (event.key === "c" && event.ctrlKey && active.value?.busy) {
+    event.preventDefault();
+    stop();
+  }
+}
+
+watch(activeId, async (id) => {
+  await nextTick();
+  const runtime = runtimes.get(id);
+  if (runtime) {
+    runtime.fit.fit();
+    const ws = sockets.get(id);
+    if (ws && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: "resize", cols: runtime.term.cols, rows: runtime.term.rows }));
+    }
+    runtime.term.focus();
+  }
+});
+
+onMounted(() => {
+  const first = terms.value[0];
+  if (first) void connectPty(first);
+});
+
+onUnmounted(() => {
+  for (const id of [...sockets.keys()]) {
+    closeSocket(id);
+  }
+  for (const id of [...runtimes.keys()]) {
+    disposePtyRuntime(id);
+  }
+});
 </script>
 
 <template>
-  <section class="terminal">
+  <section class="terminal" :data-mode="active?.mode ?? 'connecting'">
     <div class="tabs" role="tablist" aria-label="终端">
       <div v-for="term in terms" :key="term.id" class="tab" :class="{ active: term.id === activeId }">
         <button type="button" class="tab-name" @click="activeId = term.id">
@@ -87,25 +506,75 @@ function onKeydown(event: KeyboardEvent): void {
         </button>
       </div>
       <button type="button" class="ghost add" @click="addTerm()">新终端</button>
+      <div class="tab-actions">
+        <span class="mode-badge" data-testid="terminal-mode">
+          {{
+            active?.mode === "pty"
+              ? "交互式 PTY"
+              : active?.mode === "exited"
+                ? "已退出"
+                : active?.mode === "stream"
+                  ? "流式模式"
+                  : "连接中…"
+          }}
+        </span>
+        <button
+          v-if="active?.mode === 'pty'"
+          type="button"
+          class="ghost"
+          aria-label="发送中断信号"
+          @click="stop()"
+        >
+          停止 (Ctrl+C)
+        </button>
+        <button v-if="active?.mode === 'exited'" type="button" class="ghost" @click="reconnectActive()">重连</button>
+        <button type="button" class="ghost" @click="clearActive()">清屏</button>
+      </div>
     </div>
-    <div ref="pane" class="screen">
-      <p v-if="active && active.entries.length === 0" class="hint">这个终端还没有命令。同一仓库可以同时开多个终端。</p>
-      <article v-for="(entry, index) in active?.entries ?? []" :key="index" class="entry">
-        <p class="cmd">$ {{ entry.command }}</p>
-        <pre class="out">{{ entry.output || " " }}</pre>
-        <p class="code">退出码 {{ entry.exitCode }}</p>
-      </article>
+
+    <p v-if="active?.notice" class="banner">{{ active.notice }}</p>
+
+    <div class="stage">
+      <div
+        v-for="term in terms"
+        v-show="term.id === activeId && term.mode !== 'stream'"
+        :key="`pty-${term.id}`"
+        class="pty-wrap"
+        data-testid="pty-container"
+      >
+        <div :ref="(el) => setContainerRef(term.id, el)" class="pty-host" />
+      </div>
+
+      <div v-if="active?.mode === 'stream'" ref="pane" class="screen" @scroll="onScreenScroll">
+        <p v-if="active.entries.length === 0" class="hint">
+          当前处于流式命令模式。同一仓库可开多个终端，支持实时流式输出与中断。
+        </p>
+        <article v-for="(entry, index) in active.entries" :key="index" class="entry">
+          <p class="cmd">$ {{ entry.command }}</p>
+          <pre class="out">{{ entry.output || " " }}</pre>
+          <p v-if="entry.exitCode === null" class="code">运行中…</p>
+          <p v-else-if="entry.stopped" class="code">已停止（退出码 {{ entry.exitCode }}）</p>
+          <p v-else class="code">退出码 {{ entry.exitCode }}</p>
+        </article>
+      </div>
     </div>
-    <form class="composer" @submit.prevent="run()">
+
+    <div class="composer">
       <div class="shortcuts">
-        <button v-for="item in shortcuts" :key="item" type="button" class="ghost" :disabled="active?.busy" @click="run(item)">
+        <button
+          v-for="item in shortcuts"
+          :key="item"
+          type="button"
+          class="ghost"
+          :disabled="active?.mode === 'stream' ? active.busy : active?.mode !== 'pty'"
+          @click="runShortcut(item)"
+        >
           {{ item }}
         </button>
       </div>
-      <div class="line">
+      <form v-if="active?.mode === 'stream'" class="line" @submit.prevent="runStream()">
         <span class="prompt">$</span>
         <input
-          v-if="active"
           v-model="active.draft"
           type="text"
           enterkeyhint="send"
@@ -115,11 +584,12 @@ function onKeydown(event: KeyboardEvent): void {
           placeholder="输入命令"
           aria-label="命令"
           :disabled="active.busy"
-          @keydown="onKeydown"
+          @keydown="onStreamKeydown"
         />
-        <button type="submit" class="send" :disabled="!active || active.busy || active.draft.trim().length === 0">运行</button>
-      </div>
-    </form>
+        <button v-if="active.busy" type="button" class="ghost" @click="stop()">停止</button>
+        <button type="submit" class="send" :disabled="active.busy || active.draft.trim().length === 0">运行</button>
+      </form>
+    </div>
   </section>
 </template>
 
@@ -134,7 +604,7 @@ function onKeydown(event: KeyboardEvent): void {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   overflow-x: auto;
   padding: 8px 12px;
   border-bottom: 1px solid var(--bg-divider);
@@ -154,7 +624,7 @@ function onKeydown(event: KeyboardEvent): void {
   border: 0;
   background: transparent;
   color: inherit;
-  min-height: 36px;
+  min-height: 34px;
 }
 .tab-name {
   padding: 0 8px 0 10px;
@@ -163,6 +633,53 @@ function onKeydown(event: KeyboardEvent): void {
 .tab-close {
   padding: 0 8px 0 0;
   color: var(--text-muted);
+}
+.tab-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.mode-badge {
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--bg-divider);
+  background: var(--bg-elevated);
+  white-space: nowrap;
+}
+.banner {
+  margin: 0;
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: rgba(212, 160, 23, 0.12);
+  border-bottom: 1px solid var(--bg-divider);
+}
+.stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.pty-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+  background: #070b14;
+  display: flex;
+}
+.pty-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.pty-host :deep(.xterm) {
+  height: 100%;
 }
 .screen {
   flex: 1;
@@ -194,7 +711,7 @@ function onKeydown(event: KeyboardEvent): void {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--bg-divider);
   background: var(--bg-elevated);
 }
@@ -215,11 +732,11 @@ function onKeydown(event: KeyboardEvent): void {
 .line input {
   flex: 1;
   min-width: 0;
-  height: 44px;
+  height: 40px;
   border: 0;
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 16px;
+  font-size: 15px;
 }
 </style>

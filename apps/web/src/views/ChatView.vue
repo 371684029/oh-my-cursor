@@ -1,23 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ImagePlus, Paperclip, Send, Square, X } from "lucide-vue-next";
-import { DIFF_DISPLAY_LINES, formatUsageBrief, type ChatMode, type PlanSummary, type ViewFile, type ViewTool } from "@oh-my-cursor/protocol";
+import { formatUsageBrief, type ChatMode, type PlanSummary, type ViewTool } from "@oh-my-cursor/protocol";
 import { ApiError, listFiles, listPlans } from "../api";
+import DiffFileList from "../components/DiffFileList.vue";
 import SettingsDialog from "../components/SettingsDialog.vue";
+import { consumePendingDraft, mergeDraftText, PENDING_DRAFT_KEY } from "../draftBridge";
 import { renderMarkdown } from "../markdown";
 import { readRecentModels } from "../recentModels";
 import { useSessionStore } from "../stores/session";
 
 const store = useSessionStore();
 const draft = ref("");
+const composerInput = ref<HTMLTextAreaElement | null>(null);
 const notice = ref("");
 const mentions = ref<string[]>([]);
 const scroller = ref<HTMLElement | null>(null);
+const autoFollow = ref(true);
 const imageInput = ref<HTMLInputElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const modelDraft = ref("");
 const expandedTools = ref<Set<string>>(new Set());
-const diffVisible = ref<Record<string, number>>({});
 const recentModels = ref(readRecentModels());
 const sessionPlans = ref<PlanSummary[]>([]);
 
@@ -60,10 +63,25 @@ const modeCopy: Record<ChatMode, { placeholder: string; send: string }> = {
 const canSend = computed(
   () => !store.busy && (draft.value.trim().length > 0 || store.mode === "review" || store.pending.length > 0),
 );
+const composerRows = computed(() => Math.min(9, Math.max(2, draft.value.split("\n").length)));
+
+function onTranscriptScroll(): void {
+  const pane = scroller.value;
+  if (!pane) return;
+  autoFollow.value = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80;
+}
+
+watch(
+  () => store.sessionId,
+  () => {
+    autoFollow.value = true;
+  },
+);
 
 watch(
   () => store.view,
   async () => {
+    if (!autoFollow.value) return;
     await nextTick();
     const pane = scroller.value;
     if (pane) pane.scrollTop = pane.scrollHeight;
@@ -75,12 +93,6 @@ function toolTitle(status: ViewTool["status"]): string {
   if (status === "running") return "正在执行";
   if (status === "error") return "失败";
   return "已完成";
-}
-
-function fileLabel(op: ViewFile["op"]): string {
-  if (op === "create") return "已新建";
-  if (op === "delete") return "已删除";
-  return "已修改";
 }
 
 function toolSubtitle(tool: ViewTool): string {
@@ -113,26 +125,6 @@ function toggleTool(id: string): void {
 
 function toolOpen(id: string, status: ViewTool["status"]): boolean {
   return expandedTools.value.has(id) || status === "running";
-}
-
-function diffKey(file: ViewFile, index: number): string {
-  return `${file.path}-${index}`;
-}
-
-function visibleDiffLines(file: ViewFile, index: number) {
-  const limit = diffVisible.value[diffKey(file, index)] ?? DIFF_DISPLAY_LINES;
-  return file.lines.slice(0, limit);
-}
-
-function diffHasMore(file: ViewFile, index: number): boolean {
-  const limit = diffVisible.value[diffKey(file, index)] ?? DIFF_DISPLAY_LINES;
-  return file.lines.length > limit;
-}
-
-function expandDiff(file: ViewFile, index: number): void {
-  const key = diffKey(file, index);
-  const current = diffVisible.value[key] ?? DIFF_DISPLAY_LINES;
-  diffVisible.value = { ...diffVisible.value, [key]: current + DIFF_DISPLAY_LINES };
 }
 
 async function saveModel(): Promise<void> {
@@ -231,6 +223,7 @@ async function onPick(event: Event): Promise<void> {
 
 async function submit(): Promise<void> {
   const text = draft.value;
+  autoFollow.value = true;
   if (await store.send(text)) {
     draft.value = "";
     notice.value = "";
@@ -253,6 +246,8 @@ async function refreshPlans(): Promise<void> {
 function planHref(index: number): string {
   const item = store.view[index];
   if (!item || item.role !== "assistant") return "";
+  if (item.planId) return `/plans/${item.planId}`;
+  // Fallback for legacy pre-1.0.0 sessions without plan.created events
   let prompt = "";
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const prev = store.view[cursor];
@@ -278,8 +273,34 @@ function planHref(index: number): string {
   return match ? `/plans/${match.id}` : "";
 }
 
+function applyPendingDraft(): void {
+  const incoming = consumePendingDraft();
+  if (!incoming) return;
+  draft.value = mergeDraftText(draft.value, incoming);
+  void nextTick(() => {
+    const el = composerInput.value;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  });
+}
+
+function onStorageDraft(event: StorageEvent): void {
+  if (event.key === PENDING_DRAFT_KEY && event.newValue) {
+    applyPendingDraft();
+  }
+}
+
 onMounted(() => {
   void refreshPlans();
+  applyPendingDraft();
+  window.addEventListener("focus", applyPendingDraft);
+  window.addEventListener("storage", onStorageDraft);
+});
+
+onUnmounted(() => {
+  window.removeEventListener("focus", applyPendingDraft);
+  window.removeEventListener("storage", onStorageDraft);
 });
 
 watch(
@@ -297,17 +318,11 @@ function modeLabel(mode: ChatMode | undefined): string {
   if (mode === "debug") return "调试";
   return "";
 }
-
-function lineMark(kind: "add" | "del" | "ctx"): string {
-  if (kind === "add") return "+";
-  if (kind === "del") return "-";
-  return " ";
-}
 </script>
 
 <template>
   <section class="chat">
-    <div ref="scroller" class="transcript" aria-live="polite">
+    <div ref="scroller" class="transcript" aria-live="polite" @scroll="onTranscriptScroll">
       <p v-if="store.wsNotice" class="ws">{{ store.wsNotice }}</p>
       <p v-if="store.view.length === 0" class="empty">在下方输入，开始对话</p>
       <article v-for="(item, index) in store.view" :key="item.id" class="item" :class="item.role">
@@ -330,31 +345,7 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
           </button>
         </template>
         <p v-if="item.usageTurn" class="usage">本轮 {{ formatUsageBrief(item.usageTurn) }}</p>
-        <div v-for="(file, index) in item.files" :key="`${file.op}-${file.path}-${index}`" class="diff" :class="file.op">
-          <div class="diff-head">
-            <span class="pill" :class="file.op">{{ fileLabel(file.op) }}</span>
-            <span class="diff-path">{{ file.path }}</span>
-            <span class="diff-stat">
-              <span v-if="file.added" class="add">+{{ file.added }}</span>
-              <span v-if="file.removed" class="del">−{{ file.removed }}</span>
-            </span>
-          </div>
-          <div v-if="file.lines.length" class="diff-body">
-            <div
-              v-for="(line, lineIndex) in visibleDiffLines(file, index)"
-              :key="lineIndex"
-              class="diff-line"
-              :class="line.kind"
-            >
-              <span class="mark">{{ lineMark(line.kind) }}</span>
-              <span class="code">{{ line.text || " " }}</span>
-            </div>
-          </div>
-          <p v-if="file.truncated" class="diff-note">仅显示前 {{ DIFF_DISPLAY_LINES }} 行（文件过长）</p>
-          <button v-else-if="diffHasMore(file, index)" type="button" class="ghost diff-more" @click="expandDiff(file, index)">
-            展开更多
-          </button>
-        </div>
+        <DiffFileList v-if="item.files.length" :files="item.files" :show-empty="false" compact />
       </article>
     </div>
     <div class="dock">
@@ -396,8 +387,9 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
           </span>
         </div>
         <textarea
+          ref="composerInput"
           v-model="draft"
-          rows="2"
+          :rows="composerRows"
           :placeholder="modeCopy[store.mode].placeholder"
           @keydown="onKeydown"
           @paste="onPaste"
@@ -496,108 +488,6 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
 .plain {
   margin: 0;
   white-space: pre-wrap;
-}
-
-.tool,
-.diff {
-  margin-top: 12px;
-  padding: 10px 14px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--bg-divider);
-  border-radius: 12px;
-}
-
-.diff {
-  padding: 0;
-  overflow: hidden;
-  border-left-width: 3px;
-}
-
-.diff.create {
-  border-left-color: #3fb950;
-}
-
-.diff.delete {
-  border-left-color: #f85149;
-}
-
-.diff.modify {
-  border-left-color: #d4a017;
-}
-
-.diff-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-}
-
-.pill {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.pill.create,
-.add {
-  color: #7ee787;
-}
-
-.pill.delete,
-.del {
-  color: #ff7b72;
-}
-
-.pill.modify {
-  color: #e3b341;
-}
-
-.diff-path {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--text);
-}
-
-.diff-stat {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-}
-
-.diff-body {
-  max-height: 280px;
-  overflow: auto;
-  border-top: 1px solid var(--bg-divider);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
-.diff-line {
-  display: flex;
-  gap: 8px;
-  padding: 0 12px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.diff-line.add {
-  background: rgba(63, 185, 80, 0.18);
-  color: #7ee787;
-}
-
-.diff-line.del {
-  background: rgba(248, 81, 73, 0.18);
-  color: #ff7b72;
-}
-
-.diff-line.ctx {
-  color: var(--text-secondary);
-}
-
-.mark {
-  width: 12px;
-  flex: none;
 }
 
 .tool {

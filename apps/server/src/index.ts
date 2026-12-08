@@ -5,8 +5,8 @@ import { createApp } from "./app.js";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 const { server, close } = createApp({ webRoot: fs.existsSync(webRoot) ? webRoot : undefined });
-const port = 8787;
-const host = "127.0.0.1";
+const port = Number(process.env.PORT) || 3000;
+const host = process.env.HOST || "0.0.0.0";
 
 server.listen(port, host, () => {
   console.log(`网关已监听 http://${host}:${port}`);

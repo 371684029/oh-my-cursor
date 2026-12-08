@@ -6,6 +6,7 @@ import type {
   KeyHint,
   LogKind,
   DiffBranchResponse,
+  DiffCommitResponse,
   DiffSessionResponse,
   PlanDetail,
   PlanSummary,
@@ -145,6 +146,26 @@ export function getLog(id: string, kind?: LogKind): Promise<LogResponse> {
 
 export function getBranchDiff(): Promise<DiffBranchResponse> {
   return request("/api/diff/branch");
+}
+
+export function stageDiff(body: { paths?: string[]; all?: boolean }): Promise<{ ok: boolean; diff: DiffBranchResponse }> {
+  return request("/api/diff/stage", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function unstageDiff(body: { paths?: string[]; all?: boolean }): Promise<{ ok: boolean; diff: DiffBranchResponse }> {
+  return request("/api/diff/unstage", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function discardDiff(body: {
+  path: string;
+  untracked?: boolean;
+  confirm: true;
+}): Promise<{ ok: boolean; diff: DiffBranchResponse }> {
+  return request("/api/diff/discard", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function commitDiff(message: string): Promise<DiffCommitResponse & { diff: DiffBranchResponse }> {
+  return request("/api/diff/commit", { method: "POST", body: JSON.stringify({ message }) });
 }
 
 export function getSessionDiff(id: string): Promise<DiffSessionResponse> {

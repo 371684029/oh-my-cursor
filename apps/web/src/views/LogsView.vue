@@ -11,6 +11,9 @@ const runs = ref<LogSummary[]>([]);
 const entries = ref<LogEntry[]>([]);
 const kind = ref<LogKind | "">("");
 const pane = ref<HTMLElement | null>(null);
+const autoFollow = ref(true);
+let lastScrolledId = "";
+let lastEntryCount = 0;
 const filters: Array<{ id: LogKind | ""; label: string }> = [
   { id: "", label: "全部" },
   { id: "system", label: "系统" },
@@ -37,12 +40,18 @@ function formatTime(iso: string): string {
   return `${new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(date)} ${time}`;
 }
 
+function onEntriesScroll(): void {
+  const el = pane.value;
+  if (!el) return;
+  autoFollow.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+}
+
 async function scroll(): Promise<void> {
   await nextTick();
   if (pane.value) pane.value.scrollTop = pane.value.scrollHeight;
 }
 
-async function load(): Promise<void> {
+async function load(options: { forceDetail?: boolean } = {}): Promise<void> {
   try {
     runs.value = await listLogs();
   } catch {
@@ -54,14 +63,31 @@ async function load(): Promise<void> {
   }
   if (!selectedId.value) {
     entries.value = [];
+    lastScrolledId = "";
+    lastEntryCount = 0;
+    return;
+  }
+  const currentRun = runs.value.find((run) => run.id === selectedId.value);
+  const switched = lastScrolledId !== `${selectedId.value}:${kind.value}`;
+  if (!options.forceDetail && !switched && currentRun && currentRun.status !== "进行中") {
     return;
   }
   try {
     const log = await getLog(selectedId.value, kind.value || undefined);
+    const grew = log.entries.length > lastEntryCount;
     entries.value = log.entries;
-    await scroll();
+    if (switched) {
+      autoFollow.value = true;
+      lastScrolledId = `${selectedId.value}:${kind.value}`;
+      lastEntryCount = log.entries.length;
+      await scroll();
+    } else if (grew) {
+      lastEntryCount = log.entries.length;
+      if (autoFollow.value) await scroll();
+    }
   } catch {
     entries.value = [];
+    lastEntryCount = 0;
   }
 }
 
@@ -97,11 +123,11 @@ async function exportJson(): Promise<void> {
 
 let timer = 0;
 onMounted(() => {
-  void load();
-  timer = window.setInterval(() => void load(), 1500);
+  void load({ forceDetail: true });
+  timer = window.setInterval(() => void load(), 2000);
 });
 onUnmounted(() => window.clearInterval(timer));
-watch([selectedId, kind], () => void load());
+watch([selectedId, kind], () => void load({ forceDetail: true }));
 </script>
 
 <template>
@@ -143,7 +169,7 @@ watch([selectedId, kind], () => void load());
           <span v-if="sessionNotice" class="notice">{{ sessionNotice }}</span>
         </div>
       </div>
-      <div ref="pane" class="entries">
+      <div ref="pane" class="entries" @scroll="onEntriesScroll">
         <p v-if="entries.length === 0" class="empty">暂无日志</p>
         <article v-for="(entry, index) in entries" :key="`${entry.time}-${index}`" class="entry">
           <div class="entry-line">

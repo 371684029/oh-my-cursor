@@ -54,4 +54,14 @@ describe("blocksToView", () => {
     const assistants = view.filter((item) => item.role === "assistant");
     expect(assistants.map((item) => item.tools[0]?.status)).toEqual(["done", "done"]);
   });
+
+  it("attaches planId from plan.created event onto the assistant item", () => {
+    const blocks: Block[] = [
+      { kind: "user", text: "给我计划", mode: "plan" },
+      { kind: "event", event: { type: "assistant.delta", text: "1. 先检查" } },
+      { kind: "event", event: { type: "plan.created", planId: "plan-abc-123" } },
+    ];
+    const view = blocksToView(blocks);
+    expect(view[1]?.planId).toBe("plan-abc-123");
+  });
 });

@@ -24,11 +24,7 @@ const pageTitle = computed(() => {
   if (isTerminal.value) return "终端";
   return "";
 });
-const statusTitle = computed(() => {
-  const count = store.health?.keyCount ?? 0;
-  if (store.connection === "已连接" && count > 1) return `已配置 ${count} 个密钥`;
-  return store.health?.message ?? "";
-});
+const statusTitle = computed(() => store.connectionTitle);
 let timer = 0;
 
 onMounted(() => {
@@ -174,7 +170,7 @@ function onTitleKeydown(event: KeyboardEvent): void {
             设置
           </button>
           <span class="status" :title="statusTitle">
-            <i class="dot" :class="{ live: store.connection === '已连接' }" />
+            <i class="dot" :class="{ live: store.connectionLive }" />
             {{ store.connection }}
           </span>
         </div>

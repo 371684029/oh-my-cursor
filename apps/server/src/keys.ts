@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { KeyHint } from "@oh-my-cursor/protocol";
+import { writeFileAtomic } from "./store.js";
 
 export interface PoolKey {
   id: string;
@@ -65,10 +66,8 @@ function readLocal(home: string): LocalKey[] {
 }
 
 function writeLocal(home: string, keys: LocalKey[]): void {
-  fs.mkdirSync(home, { recursive: true });
   const file = path.join(home, "keys.json");
-  fs.writeFileSync(file, `${JSON.stringify({ keys }, null, 2)}\n`, { mode: 0o600 });
-  fs.chmodSync(file, 0o600);
+  writeFileAtomic(file, `${JSON.stringify({ keys }, null, 2)}\n`, 0o600);
 }
 
 export class KeyPool {

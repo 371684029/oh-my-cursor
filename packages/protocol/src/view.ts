@@ -104,6 +104,10 @@ export function blocksToView(blocks: Block[]): ViewItem[] {
         item.usageTotals = event.totals;
         break;
       }
+      case "plan.created": {
+        ensureAssistant().planId = event.planId;
+        break;
+      }
       case "session.error": {
         items.push({ id: `e-${index}`, role: "error", text: event.message, tools: [], files: [], attachments: [] });
         break;

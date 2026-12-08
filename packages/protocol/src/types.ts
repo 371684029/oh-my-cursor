@@ -19,6 +19,7 @@ export type AgentEvent =
     }
   | { type: "session.error"; message: string; code?: string }
   | { type: "usage.reported"; turn: TokenUsage; totals: TokenUsage; durationMs?: number }
+  | { type: "plan.created"; planId: string }
   | { type: "session.finished"; exitCode: number };
 
 export type ChatMode = "agent" | "plan" | "ask" | "review" | "goal" | "debug";
@@ -127,6 +128,14 @@ export interface LogResponse {
 export interface DiffBranchResponse {
   baseLabel: string;
   files: FileDiff[];
+  staged?: FileDiff[];
+  unstaged?: FileDiff[];
+  hasStaged?: boolean;
+}
+
+export interface DiffCommitResponse {
+  hash: string;
+  summary: string;
 }
 
 export interface DiffSessionResponse {
@@ -162,6 +171,7 @@ export interface ViewItem {
   attachments: AttachmentMeta[];
   usageTurn?: TokenUsage;
   usageTotals?: TokenUsage;
+  planId?: string;
 }
 
 export const chatModeSchema = z.enum(["agent", "plan", "ask", "review", "goal", "debug"]);
@@ -224,4 +234,23 @@ export const providerBodySchema = z.object({
 
 export const grokConfigBodySchema = z.object({
   content: z.string().max(200_000),
+});
+
+export const diffStageBodySchema = z
+  .object({
+    paths: z.array(z.string().min(1).max(1024)).max(200).optional(),
+    all: z.boolean().optional(),
+  })
+  .refine((value) => value.all === true || (value.paths !== undefined && value.paths.length > 0), {
+    message: "请选择要操作的文件",
+  });
+
+export const diffDiscardBodySchema = z.object({
+  path: z.string().min(1, "缺少文件路径").max(1024, "文件路径过长"),
+  untracked: z.boolean().optional().default(false),
+  confirm: z.literal(true, { errorMap: () => ({ message: "请确认撤销操作" }) }),
+});
+
+export const diffCommitBodySchema = z.object({
+  message: z.string().trim().min(1, "请输入提交说明").max(2000, "提交说明过长"),
 });

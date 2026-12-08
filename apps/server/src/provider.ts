@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { hintOf } from "./keys.js";
+import { writeFileAtomic } from "./store.js";
 import {
   grokConfigPath,
   grokDefaultIsOurs,
@@ -78,9 +79,7 @@ export function providerStore(home: string) {
   }
 
   function write(provider: StoredProvider): void {
-    fs.mkdirSync(home, { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify(provider, null, 2)}\n`, { mode: 0o600 });
-    fs.chmodSync(file, 0o600);
+    writeFileAtomic(file, `${JSON.stringify(provider, null, 2)}\n`, 0o600);
   }
 
   function isRunnable(provider = read()): boolean {
