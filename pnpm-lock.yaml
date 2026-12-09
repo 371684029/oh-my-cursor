@@ -10,6 +10,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: 2.13.2
+        version: 2.13.2(zod@3.25.76)
       '@oh-my-cursor/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -108,6 +111,15 @@ importers:
         version: 3.2.7(@types/node@22.20.7)(tsx@4.23.15)
 
 packages:
+
+  '@agentclientprotocol/sdk@2.13.2':
+    resolution: {integrity: sha512-In+QiV+B2u5O4vC1TVTxRojsy+aFI8wdFJOUC7x9n2MdUzpRv6G2mR1O8kxAYhoIChVyTrrfTbi/cCcumWgqSQ==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@babel/helper-string-parser@7.29.17':
     resolution: {integrity: sha512-iY5lvqFhfgMXp4o4zWads4NvQZXizBxzCoADPOgFMcMwk1XefAdBJbc9i1y94aflY57lokjOjRTa3AOOW9R7BQ==}
@@ -1238,6 +1250,10 @@ packages:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
 
 snapshots:
+
+  '@agentclientprotocol/sdk@2.13.2(zod@3.25.76)':
+    dependencies:
+      zod: 3.25.76
 
   '@babel/helper-string-parser@7.29.17': {}
 

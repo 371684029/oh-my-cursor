@@ -1,4 +1,4 @@
-export * from "./adapter.js";
+export * from "./agents.js";
 export * from "./diff.js";
 export * from "./plan.js";
 export * from "./types.js";

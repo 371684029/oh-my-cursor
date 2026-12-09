@@ -21,8 +21,8 @@ import { attachmentResponseHeaders, type attachmentStore } from "../attachments.
 import { branchDiffFiles, commitStaged, discardFile, GitActionError, stageFiles, unstageFiles } from "../gitDiff.js";
 import type { planStore } from "../plans.js";
 import { composePrompt } from "../prompt.js";
+import { launchAgent } from "../agentRegistry.js";
 import { redact } from "../redact.js";
-import { resolveCommand } from "../runner.js";
 import type { SessionRunner } from "../sessionRunner.js";
 import { commandExists, isSessionId, type configStore, type logStore, type sessionStore, validateWorkspace } from "../store.js";
 import { runWorkspaceCommand } from "../terminal.js";
@@ -104,6 +104,7 @@ export function createSessionRouter(deps: {
       sendJson(res, 404, { message: "找不到会话" });
       return;
     }
+    runner.release(req.params.id);
     sessions.remove(req.params.id);
     logs.remove(req.params.id);
     attachments.removeBySession(req.params.id);
@@ -202,8 +203,8 @@ export function createSessionRouter(deps: {
       sendJson(res, 400, { message: "仓库路径无效" });
       return;
     }
-    const command = resolveCommand(config.cursorBin);
-    if (!commandExists(command.cmd)) {
+    const launch = launchAgent(config);
+    if (!commandExists(launch.cmd)) {
       sendJson(res, 400, { message: "命令行不可用" });
       return;
     }
@@ -247,7 +248,7 @@ export function createSessionRouter(deps: {
       },
       { immediate: true },
     );
-    runner.beginRun(session, prompt, session.cliSessionId, keys, 0, mode);
+    runner.beginRun(session, prompt, keys, 0, mode);
     res.json({ ok: true, sessionId: session.id });
   });
 
@@ -332,8 +333,8 @@ export function createSessionRouter(deps: {
       sendJson(res, 400, { message: "仓库路径无效" });
       return;
     }
-    const command = resolveCommand(configs.read().cursorBin);
-    if (!commandExists(command.cmd)) {
+    const launch = launchAgent(configs.read());
+    if (!commandExists(launch.cmd)) {
       sendJson(res, 400, { message: "命令行不可用" });
       return;
     }
@@ -354,7 +355,7 @@ export function createSessionRouter(deps: {
       },
       { immediate: true },
     );
-    runner.beginRun(session, text, session.cliSessionId, keys, 0, "agent", plan.id);
+    runner.beginRun(session, text, keys, 0, "agent", plan.id);
     res.json({ ok: true, sessionId: session.id });
   });
 

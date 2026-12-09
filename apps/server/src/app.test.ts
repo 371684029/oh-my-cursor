@@ -117,6 +117,7 @@ describe("gateway", () => {
     const config = await fetch(`http://127.0.0.1:${port}/api/config`).then((res) => res.json());
     expect(config).toEqual({
       workspaceRoot: workspace,
+      agentId: "grok",
       cursorBin: "",
       model: "composer-test",
       approval: "force",
@@ -180,6 +181,8 @@ describe("gateway", () => {
     )) as SessionResponse;
     const view = blocksToView(session.blocks);
     expect(view.find((item) => item.role === "assistant")?.text).toBe("已收到：你好。");
+    expect(JSON.stringify(session)).not.toContain("始终允许");
+    expect(JSON.stringify(session)).not.toContain("允许一次");
     expect(view.find((item) => item.role === "assistant")?.tools.map((tool) => tool.name)).toEqual([
       "读取文件",
       "写入文件",
@@ -198,14 +201,11 @@ describe("gateway", () => {
     expect(spawnCall?.envHasKey).toBe(true);
     expect(spawnCall?.args).toEqual([
       fixture,
-      "-p",
-      "--force",
-      "--output-format",
-      "stream-json",
-      "--stream-partial-output",
+      "agent",
+      "--always-approve",
       "--model",
       "composer-test",
-      "你好",
+      "stdio",
     ]);
     expect(spawnCall?.args.join(" ")).not.toContain(secret);
     expect(frames.some((frame) => frame.type === "event" && frame.event?.type === "assistant.delta")).toBe(true);
@@ -290,6 +290,13 @@ describe("gateway", () => {
       const health = (await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json())) as HealthResponse;
       return health.runningSessionIds.length === 1 && health.runningSessionIds[0] === second.id;
     });
+    const firstPid = running?.spawns[0]?.pid;
+    expect(firstPid).toBeTruthy();
+    expect(alive(firstPid)).toBe(true);
+    const removed = await fetch(`http://127.0.0.1:${port}/api/sessions/${first.id}`, { method: "DELETE" });
+    expect(removed.status).toBe(200);
+    await waitFor(async () => !alive(firstPid));
+    expect(alive(running?.spawns[1]?.pid)).toBe(true);
     expect(running?.spawns).toHaveLength(2);
   });
 
@@ -354,9 +361,11 @@ describe("gateway", () => {
       )) as SessionResponse;
       return body.blocks.filter((block) => block.kind === "user").length === 2 && body.status === "done";
     });
-    expect(running?.spawns).toHaveLength(3);
-    expect(running?.spawns[2]?.keyHint).toBe("••••bbb2");
-    expect(running?.spawns[2]?.args).toEqual(expect.arrayContaining(["--resume", "cli-fixture", "再来一句"]));
+    expect(running?.spawns).toHaveLength(2);
+    expect(running?.spawns[1]?.keyHint).toBe("••••bbb2");
+    expect(JSON.parse(await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text()))).not.toHaveProperty(
+      "cliSessionId",
+    );
   });
 
   it("does not switch after assistant output, on stop, or when the process cannot start", async () => {
@@ -601,11 +610,11 @@ describe("gateway", () => {
       )) as SessionResponse;
       return session.status === "done";
     });
-    expect(running?.spawns[0]?.args).toEqual(expect.arrayContaining(["--mode", "plan"]));
-    expect(running?.spawns[0]?.args).not.toContain("--force");
-    expect(running?.spawns[0]?.args.at(-1)).toContain("请先给出计划，先不要改文件。");
-    expect(running?.spawns[0]?.args.at(-1)).toContain("note.txt");
+    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "--always-approve", "stdio"]);
     expect(running?.spawns[0]?.args.join(" ")).not.toContain(secret);
+    const plannedSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(plannedSession).toContain("请先给出计划，先不要改文件。");
+    expect(plannedSession).toContain("note.txt");
 
     const reviewed = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
       method: "POST",
@@ -619,8 +628,9 @@ describe("gateway", () => {
       )) as SessionResponse;
       return session.blocks.filter((block) => block.kind === "user").length === 2 && session.status === "done";
     });
-    expect(running?.spawns[1]?.args).toEqual(expect.arrayContaining(["--mode", "ask", "--resume", "cli-fixture"]));
-    expect(running?.spawns[1]?.args.at(-1)).toContain("请审查代码，只列出问题、原因和建议，不要改文件。");
+    expect(running?.spawns).toHaveLength(1);
+    const reviewedSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(reviewedSession).toContain("请审查代码，只列出问题、原因和建议，不要改文件。");
     const session = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
     expect(session).not.toContain("see me");
     expect(session).toContain("note.txt");
@@ -652,10 +662,10 @@ describe("gateway", () => {
       )) as SessionResponse;
       return session.status === "done";
     });
-    expect(running?.spawns[0]?.args).toContain("--force");
-    expect(running?.spawns[0]?.args).not.toContain("--mode");
-    expect(running?.spawns[0]?.args.at(-1)).toContain("目标：把登录改成中文");
-    expect(running?.spawns[0]?.args.at(-1)).not.toContain("/goal");
+    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "--always-approve", "stdio"]);
+    const goalSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(goalSession).toContain("目标：把登录改成中文");
+    expect(goalSession).not.toContain("/goal");
     const stored = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
       res.json(),
     )) as SessionResponse;
@@ -699,10 +709,10 @@ describe("gateway", () => {
       )) as SessionResponse;
       return session.status === "done";
     });
-    expect(running?.spawns[0]?.args).toContain("--force");
-    expect(running?.spawns[0]?.args).not.toContain("--mode");
-    expect(running?.spawns[0]?.args.at(-1)).toContain("现象：测试 401");
-    expect(running?.spawns[0]?.args.at(-1)).not.toContain("/debug");
+    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "--always-approve", "stdio"]);
+    const debugSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(debugSession).toContain("现象：测试 401");
+    expect(debugSession).not.toContain("/debug");
     const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
       res.json(),
     )) as SessionResponse;
@@ -956,11 +966,11 @@ describe("gateway", () => {
       status: string;
     };
     expect(after.status).toBe("done");
-    const spawn = running?.spawns.at(-1);
-    expect(spawn?.args).toEqual(expect.arrayContaining(["--force"]));
-    expect(spawn?.args).not.toEqual(expect.arrayContaining(["--mode", "plan"]));
-    expect(spawn?.args.at(-1)).toContain("请按下面的计划执行");
-    expect(spawn?.args.at(-1)).toContain("1. 改表单");
+    expect(running?.spawns).toHaveLength(1);
+    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "--always-approve", "stdio"]);
+    const executedSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(executedSession).toContain("请按下面的计划执行");
+    expect(executedSession).toContain("1. 改表单");
     const blocked = await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
@@ -1006,6 +1016,16 @@ describe("gateway", () => {
     fs.rmSync(webRoot, { recursive: true, force: true });
   });
 });
+
+function alive(pid: number | undefined): boolean {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function waitFor(predicate: () => Promise<boolean>): Promise<void> {
   const started = Date.now();

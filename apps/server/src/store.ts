@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ConfigResponse, LogEntry, LogKind, LogSummary, SessionResponse, SessionSummary } from "@oh-my-cursor/protocol";
+import { normalizeAgentConfig } from "./agentRegistry.js";
 
 export type StoredConfig = Omit<ConfigResponse, "keys">;
 
@@ -99,17 +100,21 @@ export function configStore(home: string) {
   return {
     read(): StoredConfig {
       const parsed = readJson<Partial<StoredConfig>>(file);
+      const normalized = normalizeAgentConfig(parsed ?? {});
       return {
         workspaceRoot: typeof parsed?.workspaceRoot === "string" ? parsed.workspaceRoot : "",
-        cursorBin: typeof parsed?.cursorBin === "string" ? parsed.cursorBin : "",
+        agentId: normalized.agentId,
+        cursorBin: normalized.cursorBin,
         model: typeof parsed?.model === "string" ? parsed.model : "",
         approval: "force",
       };
     },
     write(config: StoredConfig): void {
+      const normalized = normalizeAgentConfig(config);
       const next: StoredConfig = {
         workspaceRoot: config.workspaceRoot,
-        cursorBin: config.cursorBin,
+        agentId: normalized.agentId,
+        cursorBin: normalized.cursorBin,
         model: config.model,
         approval: "force",
       };

@@ -287,7 +287,12 @@ export const useSessionStore = defineStore("session", () => {
     await stopSession(sessionId.value);
   }
 
-  async function saveConfig(input: { workspaceRoot: string; model: string; cursorBin: string }): Promise<void> {
+  async function saveConfig(input: {
+    workspaceRoot: string;
+    model: string;
+    cursorBin: string;
+    agentId?: ConfigResponse["agentId"];
+  }): Promise<void> {
     config.value = await putConfig(input);
     await refresh();
   }
@@ -308,6 +313,7 @@ export const useSessionStore = defineStore("session", () => {
     const trimmed = model.trim();
     await saveConfig({
       workspaceRoot: current.workspaceRoot,
+      agentId: current.agentId,
       cursorBin: current.cursorBin,
       model: trimmed,
     });

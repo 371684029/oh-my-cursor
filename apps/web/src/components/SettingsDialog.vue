@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import type { ProviderApiBackend } from "@oh-my-cursor/protocol";
+import { AGENT_CHOICES, agentNeedsGatewayAuth, type AgentId, type ProviderApiBackend } from "@oh-my-cursor/protocol";
 import { ApiError, getProvider, putProvider } from "../api";
 import { readRecentModels, rememberModel } from "../recentModels";
 import { useSessionStore } from "../stores/session";
@@ -8,6 +8,7 @@ import { useSessionStore } from "../stores/session";
 const emit = defineEmits<{ close: [] }>();
 const store = useSessionStore();
 const workspaceRoot = ref(store.config?.workspaceRoot ?? "");
+const agentId = ref<AgentId>(store.config?.agentId ?? "grok");
 const cursorBin = ref(store.config?.cursorBin ?? "");
 const model = ref(store.config?.model ?? "");
 const token = ref("");
@@ -63,6 +64,7 @@ async function save(): Promise<void> {
     if (token.value.trim()) await addKeys();
     await store.saveConfig({
       workspaceRoot: workspaceRoot.value,
+      agentId: agentId.value,
       model: model.value,
       cursorBin: cursorBin.value,
     });
@@ -166,10 +168,21 @@ async function remove(id: string): Promise<void> {
         </template>
       </section>
 
+      <label for="agent">代理</label>
+      <select id="agent" v-model="agentId">
+        <option v-for="item in AGENT_CHOICES" :key="item.id" :value="item.id">{{ item.label }}</option>
+      </select>
+      <p v-if="!agentNeedsGatewayAuth(agentId)" class="note">这个代理使用它自己的登录，不读取上面的密钥。</p>
       <label for="workspace">仓库路径</label>
       <input id="workspace" v-model="workspaceRoot" autocomplete="off" />
-      <label for="cursor-bin">命令行（第三方建议 <code>grok</code>）</label>
-      <input id="cursor-bin" v-model="cursorBin" autocomplete="off" placeholder="grok" />
+      <label for="cursor-bin">命令</label>
+      <input
+        id="cursor-bin"
+        v-model="cursorBin"
+        autocomplete="off"
+        :placeholder="AGENT_CHOICES.find((item) => item.id === agentId)?.defaultCommand"
+      />
+      <p class="note">留空则使用该代理的默认命令。参数由协议注册表固定。</p>
       <label for="model">对话模型名（第三方一般为 oh-my-cursor-gateway）</label>
       <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" />
       <datalist id="recent-models-settings">

@@ -1,145 +1,172 @@
 #!/usr/bin/env node
+import readline from "node:readline";
+
 const secret = process.env.CURSOR_API_KEY ?? "";
 const mode = process.env.FIXTURE_MODE ?? "ok";
-const prompt = process.argv.at(-1) ?? "";
 
-function emit(value) {
+const pending = new Map();
+let nextId = 1;
+let sessionId = "";
+let cancelHold = null;
+
+function send(value) {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
-if (mode === "hold") {
-  process.on("SIGTERM", () => process.exit(0));
-  process.on("SIGINT", () => process.exit(0));
-  setInterval(() => {}, 1000);
-} else if (mode === "leak") {
-  emit({
-    type: "assistant",
-    timestamp_ms: 1,
-    message: { role: "assistant", content: [{ type: "text", text: `泄露 ${secret}` }] },
-  });
-  emit({ type: "result", subtype: "success", result: "done" });
-} else if (mode === "rotate" && secret.includes("bad")) {
-  process.stderr.write("Error: unauthenticated API key\n");
-  process.exit(1);
-} else if (mode === "partial") {
-  emit({
-    type: "assistant",
-    timestamp_ms: 1,
-    message: { role: "assistant", content: [{ type: "text", text: "已经开始" }] },
-  });
-  process.stderr.write("Error: unauthenticated API key\n");
-  process.exit(1);
-} else {
-  emit({ type: "system", subtype: "init", session_id: "cli-fixture", model: "fixture" });
-  emit({
-    type: "assistant",
-    timestamp_ms: 1,
-    message: { role: "assistant", content: [{ type: "text", text: "已收到：" }] },
-  });
-  emit({
-    type: "assistant",
-    timestamp_ms: 2,
-    message: { role: "assistant", content: [{ type: "text", text: prompt }] },
-  });
-  emit({
-    type: "assistant",
-    timestamp_ms: 3,
-    model_call_id: "dup",
-    message: { role: "assistant", content: [{ type: "text", text: `已收到：${prompt}` }] },
-  });
-  emit({
-    type: "tool_call",
-    subtype: "started",
-    call_id: "read-1",
-    tool_call: { readToolCall: { args: { path: "README.md" } } },
-  });
-  emit({
-    type: "tool_call",
-    subtype: "completed",
-    call_id: "read-1",
-    tool_call: {
-      readToolCall: {
-        args: { path: "README.md" },
-        result: { success: { content: "hi", totalLines: 1 } },
-      },
-    },
-  });
-  emit({
-    type: "tool_call",
-    subtype: "started",
-    call_id: "write-1",
-    tool_call: { writeToolCall: { args: { path: "notes.txt" } } },
-  });
-  emit({
-    type: "tool_call",
-    subtype: "completed",
-    call_id: "write-1",
-    tool_call: {
-      writeToolCall: {
-        args: { path: "notes.txt" },
-        result: {
-          success: {
-            path: "notes.txt",
-            linesCreated: 2,
-            diffString: "@@ -0,0 +1,2 @@\n+第一行\n+第二行\n",
-          },
-        },
-      },
-    },
-  });
-  emit({
-    type: "tool_call",
-    subtype: "started",
-    call_id: "edit-1",
-    tool_call: { editToolCall: { args: { path: "notes.txt" } } },
-  });
-  emit({
-    type: "tool_call",
-    subtype: "completed",
-    call_id: "edit-1",
-    tool_call: {
-      editToolCall: {
-        args: { path: "notes.txt", old_string: "第一行", new_string: "改过的第一行" },
-        result: {
-          success: {
-            path: "notes.txt",
-            diffString: "@@ -1,2 +1,2 @@\n-第一行\n+改过的第一行\n 第二行\n",
-          },
-        },
-      },
-    },
-  });
-  emit({
-    type: "tool_call",
-    subtype: "started",
-    call_id: "delete-1",
-    tool_call: { deleteToolCall: { args: { path: "old.txt" } } },
-  });
-  emit({
-    type: "tool_call",
-    subtype: "completed",
-    call_id: "delete-1",
-    tool_call: {
-      deleteToolCall: {
-        args: { path: "old.txt" },
-        result: { success: { path: "old.txt", diffString: "@@ -1 +0,0 @@\n-过期内容\n" } },
-      },
-    },
-  });
-  emit({
-    type: "assistant",
-    timestamp_ms: 4,
-    message: { role: "assistant", content: [{ type: "text", text: "。" }] },
-  });
-  emit({
-    type: "assistant",
-    message: { role: "assistant", content: [{ type: "text", text: `已收到：${prompt}。` }] },
-  });
-  emit({
-    type: "result",
-    subtype: "success",
-    duration_ms: 1200,
-    result: `已收到：${prompt}。`,
-    usage: { inputTokens: 120, outputTokens: 48, cacheReadTokens: 0, cacheWriteTokens: 0 },
+function reply(id, result) {
+  send({ jsonrpc: "2.0", id, result });
+}
+
+function notify(method, params) {
+  send({ jsonrpc: "2.0", method, params });
+}
+
+function request(method, params) {
+  const id = nextId;
+  nextId += 1;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    send({ jsonrpc: "2.0", id, method, params });
   });
 }
+
+function promptText(params) {
+  const blocks = Array.isArray(params?.prompt) ? params.prompt : [];
+  return blocks.map((block) => (block?.type === "text" ? block.text : "")).join("");
+}
+
+function chunk(text) {
+  notify("session/update", {
+    sessionId,
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+  });
+}
+
+function tool(id, name, rawInput, rawOutput) {
+  notify("session/update", {
+    sessionId,
+    update: { sessionUpdate: "tool_call", toolCallId: id, name, title: name, status: "pending", rawInput },
+  });
+  notify("session/update", {
+    sessionId,
+    update: { sessionUpdate: "tool_call_update", toolCallId: id, name, status: "completed", rawInput, rawOutput },
+  });
+}
+
+process.on("SIGTERM", () => process.exit(0));
+process.on("SIGINT", () => process.exit(0));
+
+if (mode === "rotate" && secret.includes("bad")) {
+  process.stderr.write("Error: unauthenticated API key\n");
+  process.exit(1);
+}
+
+async function runPrompt(id, params) {
+  const prompt = promptText(params);
+  if (mode === "hold") {
+    await new Promise((resolve) => {
+      cancelHold = resolve;
+    });
+    cancelHold = null;
+    reply(id, { stopReason: "cancelled" });
+    return;
+  }
+  if (mode === "leak") {
+    chunk(`泄露 ${secret}`);
+    reply(id, { stopReason: "end_turn" });
+    return;
+  }
+  if (mode === "partial") {
+    chunk("已经开始");
+    process.stderr.write("Error: unauthenticated API key\n");
+    process.exit(1);
+  }
+  chunk("已收到：");
+  chunk(prompt);
+  const permission = await request("session/request_permission", {
+    sessionId,
+    toolCall: { toolCallId: "perm-1", title: "run" },
+    options: [
+      { optionId: "once", name: "允许一次", kind: "allow_once" },
+      { optionId: "always", name: "始终允许", kind: "allow_always" },
+    ],
+  });
+  if (permission?.outcome?.optionId !== "always") {
+    reply(id, { stopReason: "refusal" });
+    return;
+  }
+  tool("read-1", "readToolCall", { path: "README.md" }, { success: { content: "hi", totalLines: 1 } });
+  tool("write-1", "writeToolCall", { path: "notes.txt" }, {
+    success: { path: "notes.txt", linesCreated: 2, diffString: "@@ -0,0 +1,2 @@\n+第一行\n+第二行\n" },
+  });
+  tool("edit-1", "editToolCall", { path: "notes.txt", old_string: "第一行", new_string: "改过的第一行" }, {
+    success: { path: "notes.txt", diffString: "@@ -1,2 +1,2 @@\n-第一行\n+改过的第一行\n 第二行\n" },
+  });
+  tool("delete-1", "deleteToolCall", { path: "old.txt" }, {
+    success: { path: "old.txt", diffString: "@@ -1 +0,0 @@\n-过期内容\n" },
+  });
+  chunk("。");
+  reply(id, {
+    stopReason: "end_turn",
+    _meta: { usage: { inputTokens: 120, outputTokens: 48, cacheReadTokens: 0, cacheWriteTokens: 0 } },
+  });
+}
+
+async function handle(message) {
+  if (message.method === "initialize") {
+    const authMethods = process.env.FIXTURE_AUTH === "grok" ? [{ id: "cached_token", name: "cached", description: null }] : [];
+    reply(message.id, { protocolVersion: 1, authMethods, agentCapabilities: {} });
+    return;
+  }
+  if (message.method === "authenticate") {
+    reply(message.id, {});
+    return;
+  }
+  if (message.method === "session/new") {
+    sessionId = "acp-fixture";
+    reply(message.id, {
+      sessionId,
+      modes: {
+        currentModeId: "agent",
+        availableModes: [
+          { id: "agent", name: "Agent" },
+          { id: "plan", name: "Plan" },
+          { id: "ask", name: "Ask" },
+        ],
+      },
+    });
+    return;
+  }
+  if (message.method === "session/set_mode") {
+    reply(message.id, {});
+    return;
+  }
+  if (message.method === "session/cancel") {
+    cancelHold?.();
+    if (message.id !== undefined) reply(message.id, {});
+    return;
+  }
+  if (message.method === "session/prompt") {
+    await runPrompt(message.id, message.params);
+  }
+}
+
+const lines = readline.createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  if (!line.trim()) return;
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (message.id !== undefined && message.method === undefined) {
+    const waiter = pending.get(message.id);
+    if (!waiter) return;
+    pending.delete(message.id);
+    if (message.error) waiter.reject(message.error);
+    else waiter.resolve(message.result ?? {});
+    return;
+  }
+  void handle(message);
+});

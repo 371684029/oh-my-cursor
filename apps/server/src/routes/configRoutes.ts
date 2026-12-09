@@ -6,6 +6,7 @@ import {
   providerBodySchema,
   type ConfigResponse,
 } from "@oh-my-cursor/protocol";
+import { agentNeedsGatewayAuth, launchAgent } from "../agentRegistry.js";
 import { listWorkspaceFiles } from "../files.js";
 import {
   grokConfigPath,
@@ -16,7 +17,6 @@ import {
 } from "../grokConfig.js";
 import type { KeyPool } from "../keys.js";
 import type { providerStore } from "../provider.js";
-import { resolveCommand } from "../runner.js";
 import type { SessionRunner } from "../sessionRunner.js";
 import { commandExists, type configStore, type StoredConfig, validateWorkspace } from "../store.js";
 
@@ -40,12 +40,13 @@ export function createConfigRouter(deps: {
 
   router.get("/health", (_req, res) => {
     const config = configs.read();
-    const command = resolveCommand(config.cursorBin);
+    const launch = launchAgent(config);
     const keyCount = pool.list().length;
     const keyConfigured = keyCount > 0;
     const providerConfigured = providers.isRunnable();
-    const authReady = keyConfigured || providerConfigured;
-    const cliAvailable = commandExists(command.cmd);
+    const needsAuth = agentNeedsGatewayAuth(config.agentId);
+    const authReady = !needsAuth || keyConfigured || providerConfigured;
+    const cliAvailable = commandExists(launch.cmd);
     const workspaceValid = Boolean(config.workspaceRoot && validateWorkspace(config.workspaceRoot));
     const ids = runner.runningIds();
     const busy = ids.length > 0;
@@ -54,7 +55,7 @@ export function createConfigRouter(deps: {
     else if (!workspaceValid) message = "仓库路径无效";
     else if (!cliAvailable) message = "命令行不可用";
     else if (busy) message = ids.length === 1 ? "1 个会话正在运行" : `${ids.length} 个会话正在运行`;
-    else if (providerConfigured && !keyConfigured) message = "已连接（第三方推理）";
+    else if (needsAuth && providerConfigured && !keyConfigured) message = "已连接（第三方推理）";
     res.json({
       ok: authReady && cliAvailable && workspaceValid,
       keyConfigured,
@@ -79,8 +80,10 @@ export function createConfigRouter(deps: {
       sendJson(res, 400, { message: "配置无效" });
       return;
     }
+    const current = configs.read();
     const cursorBin = parsed.data.cursorBin.trim();
     const model = parsed.data.model.trim();
+    const agentId = parsed.data.agentId ?? current.agentId;
     const known = secrets();
     if (
       /[\0\r\n]/.test(cursorBin) ||
@@ -95,7 +98,7 @@ export function createConfigRouter(deps: {
       sendJson(res, 400, { message: "仓库路径无效" });
       return;
     }
-    const config = { workspaceRoot, cursorBin, model, approval: "force" as const };
+    const config = { workspaceRoot, agentId, cursorBin, model, approval: "force" as const };
     configs.write(config);
     res.json(published(config));
   });
@@ -150,7 +153,7 @@ export function createConfigRouter(deps: {
       const fromEnv = (process.env.CURSOR_CLI_BIN ?? "").trim();
       const cursorBin = current.cursorBin.trim() || fromEnv || "grok";
       const model = current.model.trim() || PROVIDER_LOGICAL_NAME;
-      configs.write({ ...current, cursorBin, model, approval: "force" });
+      configs.write({ ...current, agentId: "grok", cursorBin, model, approval: "force" });
     }
     res.json(providers.publish());
   });

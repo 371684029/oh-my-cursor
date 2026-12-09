@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AGENT_IDS, type AgentId } from "./agents.js";
 import type { DiffLine, FileDiff } from "./diff.js";
 import type { TokenUsage } from "./usage.js";
 
@@ -52,6 +53,8 @@ export interface SessionResponse extends SessionSummary {
   exitCode?: number;
   cliSessionId?: string;
   model?: string;
+  /** Mode id last reported by the ACP agent. The composer still sends the mode the user picked. */
+  agentMode?: string;
   usageTotals?: TokenUsage;
   lastUsage?: TokenUsage;
 }
@@ -98,6 +101,8 @@ export interface KeyHint {
 
 export interface ConfigResponse {
   workspaceRoot: string;
+  agentId: AgentId;
+  /** Executable override for the selected agent. Empty uses that agent's default command. */
   cursorBin: string;
   model: string;
   approval: "force";
@@ -190,8 +195,11 @@ export const messageBodySchema = z
     }
   });
 
+export const agentIdSchema = z.enum(AGENT_IDS);
+
 export const configBodySchema = z.object({
   workspaceRoot: z.string().max(4096),
+  agentId: agentIdSchema.optional(),
   cursorBin: z.string().max(500).optional().default(""),
   model: z.string().max(100).optional().default(""),
 });

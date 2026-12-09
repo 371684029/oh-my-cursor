@@ -1,6 +1,6 @@
 {
   "name": "@oh-my-cursor/server",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.13.2",
     "@oh-my-cursor/protocol": "workspace:*",
     "express": "^4.21.2",
     "multer": "^2.5.0",

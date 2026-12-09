@@ -49,7 +49,12 @@ export function getConfig(): Promise<ConfigResponse> {
   return request("/api/config");
 }
 
-export function putConfig(body: { workspaceRoot: string; cursorBin: string; model: string }): Promise<ConfigResponse> {
+export function putConfig(body: {
+  workspaceRoot: string;
+  agentId?: ConfigResponse["agentId"];
+  cursorBin: string;
+  model: string;
+}): Promise<ConfigResponse> {
   return request("/api/config", { method: "PUT", body: JSON.stringify(body) });
 }
 

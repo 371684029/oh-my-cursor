@@ -1,12 +1,14 @@
 # oh-my-cursor
 
-本机自托管的中文对话壳。浏览器里是深色对话页，没有编辑器。左侧可以点开以前的对话。网关只听 `127.0.0.1`，在本机启动 Cursor 命令行。
+本机自托管的中文对话壳。浏览器里是深色对话页，没有编辑器。左侧可以点开以前的对话。网关只听 `127.0.0.1`，用 Agent Client Protocol 启动本机编码代理。
 
 ![1.2.0 对话](./docs/screenshot_1_2_welcome.png)
 
 | Diff | 终端 | 日志 |
 |:---:|:---:|:---:|
 | ![Diff](./docs/screenshot_1_2_diff.png) | ![终端](./docs/screenshot_1_2_terminal.png) | ![日志](./docs/screenshot_1_2_logs.png) |
+
+**2.0.0**：编码内核改为 Agent Client Protocol 稳定 v1。设置里选择 Cursor、grok build、OpenCode、Claude 或 Codex，网关作为 Client 用 stdio 连接该代理。对话、计划、Diff 和终端页面保持原样。详见 [2.0.0 规划](./docs/2.0.0-planning.md)。
 
 **1.2.0**：全站切换 Cursor 风格中性石墨深色视觉体系，重构静默顶栏与可折叠侧栏（`⌘B`），新增 `⌘K` 轻量命令面板、对话空态迎宾工作区、收敛式输入舱（模式下拉 + `Shift+Tab` + 圆形发送按钮）、工具执行单行时间线、Markdown 代码块一键复制，以及 Diff 左右双栏审阅与行号列。网关默认只听 `127.0.0.1:8787`，不再信任请求自带的 `X-Forwarded-*`。详见 [1.2.0 规划](./docs/1.2.0-planning.md)。
 
@@ -20,8 +22,8 @@
 
 - **禁止区**：**不做远程访问与公网暴露**（含远程登录/鉴权体系），仅服务本机使用。
 - **冻结区**：**移动端适配、日志模块、多仓库管理**维持现状冻结，不做增量功能扩展。
-- **当前版本（1.2.0）**：**Cursor 风格视觉焕新与桌面交互升级**，并收紧本机监听与 Host 校验。详见 [1.2.0 规划](./docs/1.2.0-planning.md)。
-- **后续专题探讨**：**多 CLI Agent 适配器（核心长期方向）**、异步完成通知、仓库规范与可复用工作流模板。
+- **当前版本（2.0.0）**：**ACP 内核**。内置 Cursor（`agent acp`）、grok build（`grok agent stdio`）、OpenCode（`opencode acp`）、Claude（`claude-agent-acp`）、Codex（`codex-acp`）。详见 [2.0.0 规划](./docs/2.0.0-planning.md)。
+- **后续专题探讨**：异步完成通知、仓库规范与可复用工作流模板。
 
 **0.12.0**：顶栏右侧是新对话、日志、Diff、计划、终端和设置。侧栏是图标和软件名。计划页管理计划，终端页可以给同一个仓库开多个终端。
 
@@ -37,7 +39,7 @@
 
 ## 跑起来
 
-需要 Node.js 20 或更高版本，以及 pnpm。命令行程序默认是 `agent`，可以用 `CURSOR_CLI_BIN` 换成别的路径。
+需要 Node.js 20 或更高版本，以及 pnpm。默认代理是 grok build，命令是 `grok`。设置里可以改代理和可执行文件；`CURSOR_CLI_BIN` 仍会在命令留空时覆盖可执行文件。Cursor 需要 CLI 2026.03.11 及以后，才有 `agent acp`。
 
 ```bash
 pnpm install
@@ -170,6 +172,7 @@ export CURSOR_API_KEYS='key-a,key-b'
 - [0.12.0 规划](./docs/0.12.0-planning.md)
 - [1.0.0 规划](./docs/1.0.0-planning.md)
 - [1.1.0 规划](./docs/1.1.0-planning.md)
+- [2.0.0 规划](./docs/2.0.0-planning.md)
 - [1.2.0 规划](./docs/1.2.0-planning.md)
 - [开发规范与产品边界](./docs/development-guidelines.md)
 
