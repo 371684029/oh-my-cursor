@@ -151,6 +151,14 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
+  async function refreshHealth(): Promise<void> {
+    try {
+      health.value = await getHealth();
+    } catch {
+      health.value = null;
+    }
+  }
+
   async function refresh(): Promise<void> {
     try {
       health.value = await getHealth();
@@ -363,6 +371,8 @@ export const useSessionStore = defineStore("session", () => {
     connectionLive,
     connectionTitle,
     refresh,
+    refreshHealth,
+    loadSessions,
     restore,
     newChat,
     openSession,

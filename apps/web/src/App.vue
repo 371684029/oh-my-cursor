@@ -40,6 +40,11 @@ function toggleSidebar(): void {
   localStorage.setItem(SIDEBAR_COLLAPSE_KEY, sidebarCollapsed.value ? "1" : "0");
 }
 
+function onFocus(): void {
+  void store.refreshHealth();
+  void store.loadSessions();
+}
+
 function onGlobalKey(event: KeyboardEvent): void {
   if (!(event.metaKey || event.ctrlKey)) return;
   const key = event.key.toLowerCase();
@@ -57,13 +62,15 @@ function onGlobalKey(event: KeyboardEvent): void {
 onMounted(() => {
   void store.refresh();
   void store.restore();
-  timer = window.setInterval(() => void store.refresh(), 4000);
+  timer = window.setInterval(() => void store.refreshHealth(), 4000);
   window.addEventListener("keydown", onGlobalKey);
+  window.addEventListener("focus", onFocus);
 });
 
 onUnmounted(() => {
   window.clearInterval(timer);
   window.removeEventListener("keydown", onGlobalKey);
+  window.removeEventListener("focus", onFocus);
 });
 
 function startTitleEdit(): void {

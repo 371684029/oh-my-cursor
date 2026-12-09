@@ -131,6 +131,8 @@ export interface DiffBranchResponse {
   staged?: FileDiff[];
   unstaged?: FileDiff[];
   hasStaged?: boolean;
+  /** Set when git could not be read. Empty files alone are not a clean tree. */
+  error?: string;
 }
 
 export interface DiffCommitResponse {

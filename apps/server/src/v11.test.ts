@@ -239,5 +239,56 @@ describe("1.1.0 interactive PTY terminal & actionable Diff", () => {
     expect(committed.hash.length).toBeGreaterThanOrEqual(6);
     expect(committed.summary).toBe("feat: update a.txt");
     expect(committed.diff.files).toEqual([]);
+    expect(committed.diff.error).toBeUndefined();
+  });
+
+  it("reaps the PTY shell and keeps unlisted secrets out of its environment", async () => {
+    const secretName = "OH_MY_CURSOR_PTY_SECRET";
+    const previous = process.env[secretName];
+    process.env[secretName] = "pty-secret-value";
+    try {
+      const { port, workspace } = await startServer();
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/terminal`);
+      let output = "";
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => ws.send(JSON.stringify({ type: "open", cols: 80, rows: 24 })));
+        ws.once("error", reject);
+        ws.on("message", (raw) => {
+          const frame = JSON.parse(String(raw)) as { type: string; data?: string };
+          if (frame.type === "ready") resolve();
+          else if (frame.type === "chunk" && frame.data) output += frame.data;
+        });
+      });
+
+      const waitFor = async (predicate: () => boolean, label: string) => {
+        const started = Date.now();
+        while (!predicate()) {
+          if (Date.now() - started > 6000) throw new Error(`${label}\n${output}`);
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+      };
+
+      ws.send(JSON.stringify({ type: "input", data: "printf 'SECRET_MARK:%s\\n' \"$OH_MY_CURSOR_PTY_SECRET\"\n" }));
+      await waitFor(() => output.includes("SECRET_MARK:"), "等待环境探测输出");
+      expect(output).not.toContain("pty-secret-value");
+
+      const pidFile = path.join(workspace, "shell.pid");
+      ws.send(JSON.stringify({ type: "input", data: "echo $$ > shell.pid\n" }));
+      await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8").trim().length > 0, "等待 shell pid");
+      const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
+      expect(Number.isInteger(pid) && pid > 1).toBe(true);
+      ws.close();
+      await waitFor(() => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      }, "shell 进程未被回收");
+    } finally {
+      if (previous === undefined) delete process.env[secretName];
+      else process.env[secretName] = previous;
+    }
   });
 });

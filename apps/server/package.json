@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@oh-my-cursor/protocol": "*",
+    "@oh-my-cursor/protocol": "workspace:*",
     "express": "^4.21.2",
     "multer": "^2.5.0",
     "ws": "^8.18.3",

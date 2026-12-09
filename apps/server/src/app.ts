@@ -299,6 +299,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
       }
       activeTerminals.clear();
       sessions.flushAll();
+      logs.flush();
       for (const group of clients.values()) {
         for (const ws of group) ws.terminate();
       }

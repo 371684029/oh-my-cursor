@@ -10,7 +10,7 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run build --workspace=@oh-my-cursor/web && npm run start --workspace=@oh-my-cursor/server",
+    "dev": "node scripts/dev.mjs",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run typecheck",

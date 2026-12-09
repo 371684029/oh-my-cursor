@@ -113,7 +113,7 @@ export function configStore(home: string) {
         model: config.model,
         approval: "force",
       };
-      writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+      writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`, 0o600);
     },
   };
 }
@@ -142,7 +142,7 @@ export function sessionStore(home: string) {
     const items = [...summaries.values()].sort(
       (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt),
     );
-    writeFileAtomic(indexFile, `${JSON.stringify({ items }, null, 2)}\n`);
+    writeFileAtomic(indexFile, `${JSON.stringify({ items }, null, 2)}\n`, 0o600);
   }
 
   function loadIndex(): void {
@@ -183,7 +183,7 @@ export function sessionStore(home: string) {
   }
 
   function writeToDisk(session: SessionResponse): void {
-    writeFileAtomic(fileOf(session.id), `${JSON.stringify(session)}\n`);
+    writeFileAtomic(fileOf(session.id), `${JSON.stringify(session)}\n`, 0o600);
     summaries.set(session.id, toSummary(session));
     persistIndex();
   }
@@ -316,24 +316,45 @@ function summarizeLogEntries(id: string, entries: LogEntry[]): Omit<LogSummary, 
   };
 }
 
+interface LogIndexItem {
+  id: string;
+  time: string;
+  status: LogSummary["status"];
+  fallbackTitle: string;
+  size: number;
+  mtimeMs: number;
+}
+
 export function logStore(home: string) {
   const dir = path.join(home, "logs");
+  const indexFile = path.join(home, "logs-index.json");
   const fileOf = (id: string) => path.join(dir, `${id}.jsonl`);
-  const summaryCache = new Map<string, Omit<LogSummary, "title"> & { fallbackTitle: string }>();
-  let scanned = false;
+  const summaryCache = new Map<string, LogIndexItem>();
+  let indexLoaded = false;
+  let indexTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function ensureScanned(readFn: (id: string) => LogEntry[]): void {
-    if (scanned) return;
-    scanned = true;
-    if (!fs.existsSync(dir)) return;
-    for (const name of fs.readdirSync(dir)) {
-      if (!name.endsWith(".jsonl")) continue;
-      const id = name.slice(0, -".jsonl".length);
-      if (!isSessionId(id)) continue;
-      const entries = readFn(id);
-      if (entries.length === 0) continue;
-      summaryCache.set(id, summarizeLogEntries(id, entries));
+  function loadIndex(): void {
+    if (indexLoaded) return;
+    indexLoaded = true;
+    const saved = readJson<{ items?: LogIndexItem[] }>(indexFile);
+    if (!saved || !Array.isArray(saved.items)) return;
+    for (const item of saved.items) {
+      if (!item || !isSessionId(item.id) || typeof item.size !== "number" || typeof item.mtimeMs !== "number") continue;
+      summaryCache.set(item.id, item);
     }
+  }
+
+  function persistIndex(): void {
+    writeFileAtomic(indexFile, `${JSON.stringify({ items: [...summaryCache.values()] })}\n`, 0o600);
+  }
+
+  function scheduleIndex(): void {
+    if (indexTimer) return;
+    indexTimer = setTimeout(() => {
+      indexTimer = undefined;
+      persistIndex();
+    }, SESSION_FLUSH_DELAY_MS);
+    indexTimer.unref?.();
   }
 
   function read(id: string, kind?: LogKind): LogEntry[] {
@@ -352,37 +373,121 @@ export function logStore(home: string) {
     return kind ? entries.filter((entry) => entry.kind === kind) : entries;
   }
 
+  function refreshFromDisk(id: string): void {
+    const entries = read(id);
+    if (entries.length === 0) {
+      summaryCache.delete(id);
+      return;
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fileOf(id));
+    } catch {
+      summaryCache.delete(id);
+      return;
+    }
+    const summarized = summarizeLogEntries(id, entries);
+    summaryCache.set(id, {
+      id: summarized.id,
+      time: summarized.time,
+      status: summarized.status,
+      fallbackTitle: summarized.fallbackTitle,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+    });
+  }
+
   return {
     append(id: string, entry: LogEntry): void {
       if (!isSessionId(id)) return;
+      loadIndex();
       fs.mkdirSync(dir, { recursive: true });
-      fs.appendFileSync(fileOf(id), `${JSON.stringify(entry)}\n`);
+      const file = fileOf(id);
+      if (!fs.existsSync(file)) fs.writeFileSync(file, "", { mode: 0o600 });
+      fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
+      try {
+        fs.chmodSync(file, 0o600);
+      } catch {
+        // Ignore chmod failure on platforms that don't support POSIX modes.
+      }
+      const stat = fs.statSync(file);
       const existing = summaryCache.get(id);
       const raw = entry.raw;
       const hasExit = Boolean(raw && typeof raw === "object" && "exitCode" in raw);
       const exitCode = hasExit ? (raw as { exitCode?: unknown }).exitCode : undefined;
       const nextStatus: LogSummary["status"] =
-        typeof exitCode === "number"
-          ? exitCode === 0
-            ? "已完成"
-            : "失败"
-          : existing?.status ?? "进行中";
+        typeof exitCode === "number" ? (exitCode === 0 ? "已完成" : "失败") : (existing?.status ?? "进行中");
       summaryCache.set(id, {
         id,
         time: existing?.time || entry.time,
         status: nextStatus,
         fallbackTitle: existing?.fallbackTitle || entry.summary || "日志",
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
       });
+      if (typeof exitCode === "number") {
+        if (indexTimer) {
+          clearTimeout(indexTimer);
+          indexTimer = undefined;
+        }
+        persistIndex();
+      } else {
+        scheduleIndex();
+      }
     },
     read,
     remove(id: string): void {
       if (!isSessionId(id)) return;
+      loadIndex();
       summaryCache.delete(id);
       const file = fileOf(id);
       if (fs.existsSync(file)) fs.unlinkSync(file);
+      if (indexTimer) {
+        clearTimeout(indexTimer);
+        indexTimer = undefined;
+      }
+      persistIndex();
+    },
+    flush(): void {
+      if (indexTimer) {
+        clearTimeout(indexTimer);
+        indexTimer = undefined;
+      }
+      if (indexLoaded) persistIndex();
     },
     list(titles: Map<string, string>): LogSummary[] {
-      ensureScanned(read);
+      loadIndex();
+      let repaired = false;
+      if (fs.existsSync(dir)) {
+        const seen = new Set<string>();
+        for (const name of fs.readdirSync(dir)) {
+          if (!name.endsWith(".jsonl")) continue;
+          const id = name.slice(0, -".jsonl".length);
+          if (!isSessionId(id)) continue;
+          seen.add(id);
+          let stat: fs.Stats;
+          try {
+            stat = fs.statSync(fileOf(id));
+          } catch {
+            continue;
+          }
+          const cached = summaryCache.get(id);
+          if (!cached || cached.size !== stat.size || cached.mtimeMs !== stat.mtimeMs) {
+            refreshFromDisk(id);
+            repaired = true;
+          }
+        }
+        for (const id of [...summaryCache.keys()]) {
+          if (!seen.has(id)) {
+            summaryCache.delete(id);
+            repaired = true;
+          }
+        }
+      } else if (summaryCache.size > 0) {
+        summaryCache.clear();
+        repaired = true;
+      }
+      if (repaired) persistIndex();
       const rows: LogSummary[] = [];
       for (const item of summaryCache.values()) {
         rows.push({

@@ -17,7 +17,7 @@ import {
   type LogEntry,
   type LogKind,
 } from "@oh-my-cursor/protocol";
-import type { attachmentStore } from "../attachments.js";
+import { attachmentResponseHeaders, type attachmentStore } from "../attachments.js";
 import { branchDiffFiles, commitStaged, discardFile, GitActionError, stageFiles, unstageFiles } from "../gitDiff.js";
 import type { planStore } from "../plans.js";
 import { composePrompt } from "../prompt.js";
@@ -160,8 +160,10 @@ export function createSessionRouter(deps: {
       sendJson(res, 404, { message: "找不到附件" });
       return;
     }
-    res.setHeader("Content-Type", item.mediaType);
+    const headers = attachmentResponseHeaders(real, item.name);
+    res.setHeader("Content-Type", headers.contentType);
     res.setHeader("X-Content-Type-Options", "nosniff");
+    if (headers.disposition) res.setHeader("Content-Disposition", headers.disposition);
     res.sendFile(real);
   });
 
@@ -173,7 +175,7 @@ export function createSessionRouter(deps: {
     res.json({ ok: true });
   });
 
-  router.post("/sessions/:id/messages", (req, res) => {
+  router.post("/sessions/:id/messages", async (req, res) => {
     const parsed = messageBodySchema.safeParse(req.body);
     if (!parsed.success) {
       const invalidMode = parsed.error.issues.some((issue) => issue.path[0] === "mode");
@@ -220,7 +222,7 @@ export function createSessionRouter(deps: {
     }));
     const mode: ChatMode = parsed.data.mode;
     const visible = redact(parsed.data.text, secrets());
-    const prompt = composePrompt({
+    const prompt = await composePrompt({
       text: visible,
       mode,
       workspace,
@@ -371,23 +373,27 @@ export function createSessionRouter(deps: {
     res.json(result);
   });
 
-  router.get("/diff/branch", (_req, res) => {
-    const workspace = validateWorkspace(configs.read().workspaceRoot);
-    if (!workspace) {
-      sendJson(res, 400, { message: "仓库路径无效" });
-      return;
-    }
-    res.json(branchDiffFiles(workspace));
-  });
-
-  function handleGitAction(res: Response, action: (workspace: string) => unknown): void {
+  router.get("/diff/branch", async (_req, res) => {
     const workspace = validateWorkspace(configs.read().workspaceRoot);
     if (!workspace) {
       sendJson(res, 400, { message: "仓库路径无效" });
       return;
     }
     try {
-      const payload = action(workspace);
+      res.json(await branchDiffFiles(workspace));
+    } catch {
+      sendJson(res, 500, { message: "Git 操作失败" });
+    }
+  });
+
+  async function handleGitAction(res: Response, action: (workspace: string) => Promise<unknown>): Promise<void> {
+    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    if (!workspace) {
+      sendJson(res, 400, { message: "仓库路径无效" });
+      return;
+    }
+    try {
+      const payload = await action(workspace);
       res.json(payload);
     } catch (error) {
       if (error instanceof GitActionError) {
@@ -404,9 +410,9 @@ export function createSessionRouter(deps: {
       sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "参数无效" });
       return;
     }
-    handleGitAction(res, (workspace) => {
-      stageFiles(workspace, parsed.data);
-      return { ok: true, diff: branchDiffFiles(workspace) };
+    void handleGitAction(res, async (workspace) => {
+      await stageFiles(workspace, parsed.data);
+      return { ok: true, diff: await branchDiffFiles(workspace) };
     });
   });
 
@@ -416,9 +422,9 @@ export function createSessionRouter(deps: {
       sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "参数无效" });
       return;
     }
-    handleGitAction(res, (workspace) => {
-      unstageFiles(workspace, parsed.data);
-      return { ok: true, diff: branchDiffFiles(workspace) };
+    void handleGitAction(res, async (workspace) => {
+      await unstageFiles(workspace, parsed.data);
+      return { ok: true, diff: await branchDiffFiles(workspace) };
     });
   });
 
@@ -428,9 +434,9 @@ export function createSessionRouter(deps: {
       sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "参数无效" });
       return;
     }
-    handleGitAction(res, (workspace) => {
-      discardFile(workspace, parsed.data.path, parsed.data.untracked);
-      return { ok: true, diff: branchDiffFiles(workspace) };
+    void handleGitAction(res, async (workspace) => {
+      await discardFile(workspace, parsed.data.path, parsed.data.untracked);
+      return { ok: true, diff: await branchDiffFiles(workspace) };
     });
   });
 
@@ -440,9 +446,9 @@ export function createSessionRouter(deps: {
       sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "请输入提交说明" });
       return;
     }
-    handleGitAction(res, (workspace) => {
-      const commit = commitStaged(workspace, parsed.data.message);
-      return { ...commit, diff: branchDiffFiles(workspace) };
+    void handleGitAction(res, async (workspace) => {
+      const commit = await commitStaged(workspace, parsed.data.message);
+      return { ...commit, diff: await branchDiffFiles(workspace) };
     });
   });
 

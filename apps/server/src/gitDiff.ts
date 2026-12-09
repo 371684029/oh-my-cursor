@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import {
   DIFF_STORE_LINES,
   parseGitDiff,
@@ -10,8 +11,10 @@ import {
   type FileDiff,
 } from "@oh-my-cursor/protocol";
 
+const execFileAsync = promisify(execFile);
 const MAX_UNTRACKED_FILES = 100;
 const MAX_UNTRACKED_BYTES = 512 * 1024;
+const GIT_TIMEOUT_MS = 60_000;
 
 export class GitActionError extends Error {
   status: number;
@@ -22,55 +25,67 @@ export class GitActionError extends Error {
   }
 }
 
-function runGitSafe(cwd: string, args: string[]): string {
+interface GitOutput {
+  ok: boolean;
+  stdout: string;
+  message: string;
+}
+
+function asText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Buffer.isBuffer(value)) return value.toString("utf8");
+  return "";
+}
+
+async function runGit(cwd: string, args: string[]): Promise<GitOutput> {
   try {
-    return execFileSync("git", ["-C", cwd, ...args], {
+    const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
       encoding: "utf8",
       maxBuffer: 12 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
+      timeout: GIT_TIMEOUT_MS,
     });
+    return { ok: true, stdout: stdout ?? "", message: "" };
   } catch (error) {
-    const stdout = (error as { stdout?: string }).stdout;
-    if (typeof stdout === "string") return stdout;
-    return "";
+    const err = error as { stdout?: unknown; stderr?: unknown; code?: unknown };
+    const stderr = asText(err.stderr).trim();
+    const detail =
+      stderr.split(/\r?\n/)[0] || (err.code === "ENOENT" ? "找不到 git" : "Git 命令失败");
+    return { ok: false, stdout: asText(err.stdout), message: detail };
   }
 }
 
-function runGitStrict(cwd: string, args: string[], fallbackMessage: string): string {
-  try {
-    return execFileSync("git", ["-C", cwd, ...args], {
-      encoding: "utf8",
-      maxBuffer: 12 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    const stderr = (error as { stderr?: string | Buffer }).stderr;
-    const detail = typeof stderr === "string" ? stderr.trim() : Buffer.isBuffer(stderr) ? stderr.toString("utf8").trim() : "";
-    throw new GitActionError(400, detail ? `${fallbackMessage}：${detail.split(/\r?\n/)[0]}` : fallbackMessage);
+async function runGitStrict(cwd: string, args: string[], fallbackMessage: string): Promise<string> {
+  const result = await runGit(cwd, args);
+  if (!result.ok) {
+    throw new GitActionError(400, result.message ? `${fallbackMessage}：${result.message}` : fallbackMessage);
   }
+  return result.stdout;
 }
 
-function refExists(cwd: string, ref: string): boolean {
-  try {
-    execFileSync("git", ["-C", cwd, "rev-parse", "--verify", ref], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
+async function refExists(cwd: string, ref: string): Promise<boolean> {
+  const result = await runGit(cwd, ["rev-parse", "--verify", ref]);
+  return result.ok;
 }
 
-function isGitRepo(cwd: string): boolean {
-  try {
-    execFileSync("git", ["-C", cwd, "rev-parse", "--is-inside-work-tree"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
+async function isGitRepo(cwd: string): Promise<boolean> {
+  const result = await runGit(cwd, ["rev-parse", "--is-inside-work-tree"]);
+  return result.ok && result.stdout.trim() === "true";
 }
 
-function pickBaseRef(cwd: string): string {
-  if (refExists(cwd, "main")) return "main";
-  if (refExists(cwd, "master")) return "master";
+function failedDiff(message: string): DiffBranchResponse {
+  return {
+    baseLabel: "无法读取 Git 差异",
+    files: [],
+    staged: [],
+    unstaged: [],
+    hasStaged: false,
+    error: message,
+  };
+}
+
+function pickBaseRef(exists: { main: boolean; master: boolean }): string {
+  if (exists.main) return "main";
+  if (exists.master) return "master";
   return "HEAD";
 }
 
@@ -104,14 +119,15 @@ export function normalizeGitRelPath(workspace: string, rawPath: string): string 
   return normalized;
 }
 
-function listUntrackedFiles(cwd: string): FileDiff[] {
-  const raw = runGitSafe(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]);
-  if (!raw) return [];
-  const relPaths = raw.split("\0").filter(Boolean).slice(0, MAX_UNTRACKED_FILES);
+async function listUntrackedFiles(cwd: string): Promise<FileDiff[]> {
+  const listed = await runGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (!listed.ok) throw new GitActionError(400, listed.message || "无法列出未跟踪文件");
+  if (!listed.stdout) return [];
+  const relPaths = listed.stdout.split("\0").filter(Boolean).slice(0, MAX_UNTRACKED_FILES);
   const files: FileDiff[] = [];
   let realRoot = cwd;
   try {
-    realRoot = fs.realpathSync(cwd);
+    realRoot = await fs.promises.realpath(cwd);
   } catch {
     return [];
   }
@@ -121,7 +137,7 @@ function listUntrackedFiles(cwd: string): FileDiff[] {
     if (!abs.startsWith(`${realRoot}${path.sep}`)) continue;
     let stat: fs.Stats;
     try {
-      stat = fs.lstatSync(abs);
+      stat = await fs.promises.lstat(abs);
     } catch {
       continue;
     }
@@ -141,11 +157,10 @@ function listUntrackedFiles(cwd: string): FileDiff[] {
     }
     let buffer: Buffer;
     try {
-      buffer = fs.readFileSync(abs);
+      buffer = await fs.promises.readFile(abs);
     } catch {
       continue;
     }
-    // Skip binary files containing null bytes.
     if (buffer.includes(0)) {
       files.push({
         path: rel,
@@ -177,135 +192,158 @@ function listUntrackedFiles(cwd: string): FileDiff[] {
   return files;
 }
 
-export function branchDiffFiles(workspace: string): DiffBranchResponse {
+export async function branchDiffFiles(workspace: string): Promise<DiffBranchResponse> {
   const cwd = workspace;
-  if (!isGitRepo(cwd)) {
-    return { baseLabel: "当前目录不是 Git 仓库", files: [], staged: [], unstaged: [], hasStaged: false };
-  }
-
-  const staged = parseGitDiff(runGitSafe(cwd, ["diff", "--cached", "--no-color"])).map((file) => ({
-    ...file,
-    section: "staged" as const,
-  }));
-  const trackedUnstaged = parseGitDiff(runGitSafe(cwd, ["diff", "--no-color"])).map((file) => ({
-    ...file,
-    section: "unstaged" as const,
-  }));
-  const untracked = listUntrackedFiles(cwd);
-  const unstaged = [...trackedUnstaged, ...untracked];
-
-  if (staged.length > 0 || unstaged.length > 0) {
+  if (!(await isGitRepo(cwd))) {
     return {
-      baseLabel: "工作区未提交改动",
-      files: [...staged, ...unstaged],
-      staged,
-      unstaged,
-      hasStaged: staged.length > 0,
+      baseLabel: "当前目录不是 Git 仓库",
+      files: [],
+      staged: [],
+      unstaged: [],
+      hasStaged: false,
+      error: "当前目录不是 Git 仓库",
     };
   }
 
-  const base = pickBaseRef(cwd);
-  if (base !== "HEAD") {
-    const branchPatch = runGitSafe(cwd, ["diff", `${base}...HEAD`, "--no-color"]);
-    const branchFiles = parseGitDiff(branchPatch);
-    if (branchFiles.length > 0) {
+  try {
+    const stagedRun = await runGit(cwd, ["diff", "--cached", "--no-color"]);
+    if (!stagedRun.ok) return failedDiff(stagedRun.message);
+    const unstagedRun = await runGit(cwd, ["diff", "--no-color"]);
+    if (!unstagedRun.ok) return failedDiff(unstagedRun.message);
+    const staged = parseGitDiff(stagedRun.stdout).map((file) => ({
+      ...file,
+      section: "staged" as const,
+    }));
+    const trackedUnstaged = parseGitDiff(unstagedRun.stdout).map((file) => ({
+      ...file,
+      section: "unstaged" as const,
+    }));
+    const untracked = await listUntrackedFiles(cwd);
+    const unstaged = [...trackedUnstaged, ...untracked];
+
+    if (staged.length > 0 || unstaged.length > 0) {
       return {
-        baseLabel: `相对 ${base} 分支`,
-        files: branchFiles,
-        staged: [],
-        unstaged: [],
-        hasStaged: false,
+        baseLabel: "工作区未提交改动",
+        files: [...staged, ...unstaged],
+        staged,
+        unstaged,
+        hasStaged: staged.length > 0,
       };
     }
-  }
 
-  return {
-    baseLabel: "相对 HEAD（工作区干净）",
-    files: [],
-    staged: [],
-    unstaged: [],
-    hasStaged: false,
-  };
+    const base = pickBaseRef({
+      main: await refExists(cwd, "main"),
+      master: await refExists(cwd, "master"),
+    });
+    if (base !== "HEAD") {
+      const branchRun = await runGit(cwd, ["diff", `${base}...HEAD`, "--no-color"]);
+      if (!branchRun.ok) return failedDiff(branchRun.message);
+      const branchFiles = parseGitDiff(branchRun.stdout);
+      if (branchFiles.length > 0) {
+        return {
+          baseLabel: `相对 ${base} 分支`,
+          files: branchFiles,
+          staged: [],
+          unstaged: [],
+          hasStaged: false,
+        };
+      }
+    }
+
+    return {
+      baseLabel: "相对 HEAD（工作区干净）",
+      files: [],
+      staged: [],
+      unstaged: [],
+      hasStaged: false,
+    };
+  } catch (error) {
+    if (error instanceof GitActionError) return failedDiff(error.message);
+    throw error;
+  }
 }
 
-export function stageFiles(workspace: string, options: { paths?: string[]; all?: boolean }): void {
-  if (!isGitRepo(workspace)) throw new GitActionError(400, "当前目录不是 Git 仓库");
+export async function stageFiles(workspace: string, options: { paths?: string[]; all?: boolean }): Promise<void> {
+  if (!(await isGitRepo(workspace))) throw new GitActionError(400, "当前目录不是 Git 仓库");
   if (options.all) {
-    runGitStrict(workspace, ["add", "-A"], "暂存全部改动失败");
+    await runGitStrict(workspace, ["add", "-A"], "暂存全部改动失败");
     return;
   }
   const normalized = (options.paths ?? []).map((item) => normalizeGitRelPath(workspace, item));
   if (normalized.length === 0) throw new GitActionError(400, "请选择要暂存的文件");
-  runGitStrict(workspace, ["add", "--", ...normalized], "暂存文件失败");
+  await runGitStrict(workspace, ["add", "--", ...normalized], "暂存文件失败");
 }
 
-export function unstageFiles(workspace: string, options: { paths?: string[]; all?: boolean }): void {
-  if (!isGitRepo(workspace)) throw new GitActionError(400, "当前目录不是 Git 仓库");
-  const hasHead = refExists(workspace, "HEAD");
+export async function unstageFiles(workspace: string, options: { paths?: string[]; all?: boolean }): Promise<void> {
+  if (!(await isGitRepo(workspace))) throw new GitActionError(400, "当前目录不是 Git 仓库");
+  const hasHead = await refExists(workspace, "HEAD");
   if (options.all) {
     if (hasHead) {
-      runGitStrict(workspace, ["reset", "HEAD"], "取消暂存失败");
+      await runGitStrict(workspace, ["reset", "HEAD"], "取消暂存失败");
     } else {
-      runGitStrict(workspace, ["rm", "--cached", "-r", "--ignore-unmatch", "."], "取消暂存失败");
+      await runGitStrict(workspace, ["rm", "--cached", "-r", "--ignore-unmatch", "."], "取消暂存失败");
     }
     return;
   }
   const normalized = (options.paths ?? []).map((item) => normalizeGitRelPath(workspace, item));
   if (normalized.length === 0) throw new GitActionError(400, "请选择要取消暂存的文件");
   if (hasHead) {
-    runGitStrict(workspace, ["reset", "HEAD", "--", ...normalized], "取消暂存失败");
+    await runGitStrict(workspace, ["reset", "HEAD", "--", ...normalized], "取消暂存失败");
   } else {
-    runGitStrict(workspace, ["rm", "--cached", "-r", "--ignore-unmatch", "--", ...normalized], "取消暂存失败");
+    await runGitStrict(workspace, ["rm", "--cached", "-r", "--ignore-unmatch", "--", ...normalized], "取消暂存失败");
   }
 }
 
-function isTrackedByGit(cwd: string, relPath: string): boolean {
-  try {
-    execFileSync("git", ["-C", cwd, "ls-files", "--error-unmatch", "--", relPath], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
+async function isTrackedByGit(cwd: string, relPath: string): Promise<boolean> {
+  const result = await runGit(cwd, ["ls-files", "--error-unmatch", "--", relPath]);
+  return result.ok;
 }
 
-export function discardFile(workspace: string, relPath: string, untrackedHint = false): void {
-  if (!isGitRepo(workspace)) throw new GitActionError(400, "当前目录不是 Git 仓库");
+export async function discardFile(workspace: string, relPath: string, untrackedHint = false): Promise<void> {
+  if (!(await isGitRepo(workspace))) throw new GitActionError(400, "当前目录不是 Git 仓库");
   const normalized = normalizeGitRelPath(workspace, relPath);
-  const tracked = isTrackedByGit(workspace, normalized);
+  const tracked = await isTrackedByGit(workspace, normalized);
   if (!tracked || untrackedHint) {
     if (tracked) {
-      runGitStrict(workspace, ["checkout", "--", normalized], "撤销改动失败");
+      await runGitStrict(workspace, ["checkout", "--", normalized], "撤销改动失败");
       return;
     }
-    const realRoot = fs.realpathSync(workspace);
+    const realRoot = await fs.promises.realpath(workspace);
     const target = path.resolve(realRoot, normalized);
     if (!target.startsWith(`${realRoot}${path.sep}`)) {
       throw new GitActionError(400, "文件路径超出当前仓库范围");
     }
-    const parentReal = fs.realpathSync(path.dirname(target));
+    const parentReal = await fs.promises.realpath(path.dirname(target));
     if (parentReal !== realRoot && !parentReal.startsWith(`${realRoot}${path.sep}`)) {
       throw new GitActionError(400, "文件路径超出当前仓库范围");
     }
-    if (fs.existsSync(target)) {
-      const stat = fs.lstatSync(target);
+    try {
+      const stat = await fs.promises.lstat(target);
       if (stat.isDirectory() && !stat.isSymbolicLink()) {
         throw new GitActionError(400, "仅支持撤销单个文件");
       }
-      fs.rmSync(target, { force: true });
+      await fs.promises.rm(target, { force: true });
+    } catch (error) {
+      if (error instanceof GitActionError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new GitActionError(400, "撤销改动失败");
+      }
     }
     return;
   }
-  runGitStrict(workspace, ["checkout", "--", normalized], "撤销改动失败");
+  await runGitStrict(workspace, ["checkout", "--", normalized], "撤销改动失败");
 }
 
-export function commitStaged(workspace: string, message: string): DiffCommitResponse {
-  if (!isGitRepo(workspace)) throw new GitActionError(400, "当前目录不是 Git 仓库");
-  const stagedNames = runGitSafe(workspace, ["diff", "--cached", "--name-only"]).trim();
-  if (!stagedNames) {
+export async function commitStaged(workspace: string, message: string): Promise<DiffCommitResponse> {
+  if (!(await isGitRepo(workspace))) throw new GitActionError(400, "当前目录不是 Git 仓库");
+  const staged = await runGit(workspace, ["diff", "--cached", "--name-only"]);
+  if (!staged.ok) throw new GitActionError(400, staged.message || "无法读取暂存区");
+  if (!staged.stdout.trim()) {
     throw new GitActionError(409, "暂存区没有可提交的改动");
   }
-  runGitStrict(workspace, ["commit", "-m", message], "提交失败");
-  const hash = runGitSafe(workspace, ["rev-parse", "--short", "HEAD"]).trim();
-  const summary = runGitSafe(workspace, ["log", "-1", "--pretty=%s"]).trim();
-  return { hash, summary };
+  await runGitStrict(workspace, ["commit", "-m", message], "提交失败");
+  const hash = await runGit(workspace, ["rev-parse", "--short", "HEAD"]);
+  const summary = await runGit(workspace, ["log", "-1", "--pretty=%s"]);
+  if (!hash.ok || !summary.ok) throw new GitActionError(400, "提交已完成，但无法读取结果");
+  return { hash: hash.stdout.trim(), summary: summary.stdout.trim() };
 }

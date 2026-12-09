@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import readline from "node:readline";
-import type { ChatMode } from "@oh-my-cursor/protocol";
+import { streamJsonCliAdapter, type ChatMode } from "@oh-my-cursor/protocol";
 
 export type SpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
@@ -62,15 +62,7 @@ export function agentArgs(
   resumeId?: string,
   mode: ChatMode = "agent",
 ): string[] {
-  const args = [...prefix, "-p"];
-  if (mode === "plan") args.push("--mode", "plan");
-  else if (mode === "ask" || mode === "review") args.push("--mode", "ask");
-  else args.push("--force");
-  args.push("--output-format", "stream-json", "--stream-partial-output");
-  if (model.trim()) args.push("--model", model.trim());
-  if (resumeId) args.push("--resume", resumeId);
-  args.push(prompt);
-  return args;
+  return streamJsonCliAdapter.buildArgs({ prefix, prompt, model, resumeId, mode });
 }
 
 export function terminateProcess(child: ChildProcess | undefined, graceMs = 3000): void {

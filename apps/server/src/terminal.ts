@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { terminateProcess } from "./runner.js";
+import { scrubbedShellEnv } from "./shellEnv.js";
 
 const OUTPUT_LIMIT = 200_000;
 
@@ -20,13 +21,7 @@ export function startWorkspaceCommand(
     cwd,
     shell: true,
     detached: process.platform !== "win32",
-    env: {
-      ...process.env,
-      NO_COLOR: "1",
-      CURSOR_API_KEY: "",
-      CURSOR_API_KEYS: "",
-      OH_MY_CURSOR_PROVIDER_KEY: "",
-    },
+    env: scrubbedShellEnv({ NO_COLOR: "1" }),
   });
 
   let totalLength = 0;

@@ -1,8 +1,8 @@
 import {
   addUsage,
   emptyUsage,
-  interpretCliLine,
   lastTurn,
+  streamJsonCliAdapter,
   type AgentEvent,
   type ChatMode,
   type LogEntry,
@@ -13,7 +13,7 @@ import { hintOf, isAuthFailure, type KeyPool, type PoolKey } from "./keys.js";
 import type { planStore } from "./plans.js";
 import type { providerStore } from "./provider.js";
 import { redact } from "./redact.js";
-import { agentArgs, resolveCommand, startProcess, terminateProcess, type SpawnFn, type SpawnRecord } from "./runner.js";
+import { resolveCommand, startProcess, terminateProcess, type SpawnFn, type SpawnRecord } from "./runner.js";
 import type { configStore, logStore, sessionStore } from "./store.js";
 
 interface Attempt {
@@ -77,7 +77,16 @@ export class SessionRunner {
     options: { immediate?: boolean } = {},
   ): void {
     const safe = redact(event, this.deps.secrets());
-    session.blocks.push({ kind: "event", event: safe });
+    if (safe.type === "assistant.delta") {
+      const last = session.blocks[session.blocks.length - 1];
+      if (last?.kind === "event" && last.event.type === "assistant.delta") {
+        last.event = { type: "assistant.delta", text: last.event.text + safe.text };
+      } else {
+        session.blocks.push({ kind: "event", event: safe });
+      }
+    } else {
+      session.blocks.push({ kind: "event", event: safe });
+    }
     if (event.type === "session.error") session.status = "error";
     if (event.type === "session.finished") {
       session.exitCode = event.exitCode;
@@ -137,7 +146,13 @@ export class SessionRunner {
     }
     const config = this.deps.configs.read();
     const command = resolveCommand(config.cursorBin);
-    const args = agentArgs(command.prefix, text, config.model, resumeId, mode);
+    const args = streamJsonCliAdapter.buildArgs({
+      prefix: command.prefix,
+      prompt: text,
+      model: config.model,
+      resumeId,
+      mode,
+    });
     const env = this.childEnv(key);
     const attempt: Attempt = {
       id: ++this.attemptSeq,
@@ -240,7 +255,7 @@ export class SessionRunner {
 
   private onCliLine(sessionId: string, line: string): void {
     const session = this.deps.sessions.read(sessionId);
-    const interpreted = interpretCliLine(line);
+    const interpreted = streamJsonCliAdapter.parseLine(line);
     if (!session || !interpreted) return;
     const produced = interpreted.effects.some(
       (effect) => effect.type === "delta" || effect.type === "tool-started" || effect.type === "tool-finished",

@@ -4,6 +4,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ApiError, runTerminal } from "../api";
+import { openTerminalSocket, type TerminalConnection } from "../terminalSocket";
 
 interface Entry {
   command: string;
@@ -49,7 +50,7 @@ const terms = ref<Term[]>([createTerm(1)]);
 const activeId = ref(1);
 const pane = ref<HTMLElement | null>(null);
 const autoFollow = ref(true);
-const sockets = new Map<number, WebSocket>();
+const sockets = new Map<number, TerminalConnection>();
 const containers = new Map<number, HTMLElement>();
 const runtimes = new Map<number, PtyRuntime>();
 const active = computed(() => terms.value.find((term) => term.id === activeId.value) ?? terms.value[0]);
@@ -62,11 +63,6 @@ function setContainerRef(id: number, el: unknown): void {
   }
 }
 
-function wsEndpoint(): string {
-  const protocol = location.protocol === "https:" ? "wss" : "ws";
-  return `${protocol}://${location.host}/ws/terminal`;
-}
-
 function onScreenScroll(): void {
   const el = pane.value;
   if (!el) return;
@@ -74,14 +70,10 @@ function onScreenScroll(): void {
 }
 
 function closeSocket(id: number): void {
-  const ws = sockets.get(id);
-  if (!ws) return;
+  const socket = sockets.get(id);
+  if (!socket) return;
   sockets.delete(id);
-  try {
-    ws.close();
-  } catch {
-    // Ignore close errors on already-closed sockets.
-  }
+  socket.close();
 }
 
 function disposePtyRuntime(id: number): void {
@@ -147,19 +139,15 @@ async function ensurePtyRuntime(id: number): Promise<PtyRuntime | null> {
   fit.fit();
 
   term.onData((data) => {
-    const ws = sockets.get(id);
-    if (ws && ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify({ type: "input", data }));
-    }
+    const socket = sockets.get(id);
+    if (socket?.isOpen) socket.send({ type: "input", data });
   });
 
   const sendResize = (): void => {
     if (host.offsetWidth === 0 || host.offsetHeight === 0) return;
     fit.fit();
-    const ws = sockets.get(id);
-    if (ws && ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-    }
+    const socket = sockets.get(id);
+    if (socket?.isOpen) socket.send({ type: "resize", cols: term.cols, rows: term.rows });
   };
 
   const observer = new ResizeObserver(() => {
@@ -187,30 +175,14 @@ async function connectPty(term: Term): Promise<void> {
   let settled = false;
 
   try {
-    const ws = new WebSocket(wsEndpoint());
-    sockets.set(term.id, ws);
-
-    ws.onopen = () => {
-      opened = true;
-      runtime.fit.fit();
-      ws.send(JSON.stringify({ type: "open", cols: runtime.term.cols || 100, rows: runtime.term.rows || 30 }));
-    };
-
-    ws.onmessage = (event) => {
-      if (sockets.get(term.id) !== ws) return;
-      let frame: {
-        type?: string;
-        mode?: string;
-        reason?: string;
-        data?: string;
-        exitCode?: number;
-        message?: string;
-      };
-      try {
-        frame = JSON.parse(String(event.data)) as typeof frame;
-      } catch {
-        return;
-      }
+    const socket = openTerminalSocket({
+      onOpen() {
+        opened = true;
+        runtime.fit.fit();
+        socket.send({ type: "open", cols: runtime.term.cols || 100, rows: runtime.term.rows || 30 });
+      },
+      onFrame(frame) {
+      if (sockets.get(term.id) !== socket) return;
 
       if (frame.type === "ready") {
         if (frame.mode === "pty") {
@@ -255,9 +227,8 @@ async function connectPty(term: Term): Promise<void> {
         runtime.term.writeln(`\r\n[进程已退出，退出码 ${code}]`);
         closeSocket(term.id);
       }
-    };
-
-    ws.onerror = () => {
+    },
+      onError() {
       if (settled) return;
       if (!opened) {
         settled = true;
@@ -266,10 +237,9 @@ async function connectPty(term: Term): Promise<void> {
         closeSocket(term.id);
         disposePtyRuntime(term.id);
       }
-    };
-
-    ws.onclose = () => {
-      if (sockets.get(term.id) === ws) sockets.delete(term.id);
+    },
+      onClose() {
+      if (sockets.get(term.id) === socket) sockets.delete(term.id);
       if (settled) return;
       settled = true;
       if (term.mode === "pty") {
@@ -279,7 +249,9 @@ async function connectPty(term: Term): Promise<void> {
         term.mode = "stream";
         disposePtyRuntime(term.id);
       }
-    };
+    },
+    });
+    sockets.set(term.id, socket);
   } catch {
     term.mode = "stream";
     disposePtyRuntime(term.id);
@@ -313,10 +285,8 @@ async function scroll(): Promise<void> {
 
 function stop(term = active.value): void {
   if (!term) return;
-  const ws = sockets.get(term.id);
-  if (ws && ws.readyState === ws.OPEN) {
-    ws.send(JSON.stringify({ type: "stop" }));
-  }
+  const socket = sockets.get(term.id);
+  if (socket?.isOpen) socket.send({ type: "stop" });
   if (term.mode === "pty") {
     runtimes.get(term.id)?.term.focus();
   }
@@ -344,9 +314,9 @@ function runShortcut(command: string): void {
   const term = active.value;
   if (!term) return;
   if (term.mode === "pty") {
-    const ws = sockets.get(term.id);
-    if (ws && ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify({ type: "input", data: `${command}\r` }));
+    const socket = sockets.get(term.id);
+    if (socket?.isOpen) {
+      socket.send({ type: "input", data: `${command}\r` });
       runtimes.get(term.id)?.term.focus();
     }
     return;
@@ -386,22 +356,13 @@ async function runStream(command = active.value?.draft ?? ""): Promise<void> {
 
   try {
     closeSocket(term.id);
-    const ws = new WebSocket(wsEndpoint());
-    sockets.set(term.id, ws);
-
-    ws.onopen = () => {
+    const socket = openTerminalSocket({
+      onOpen() {
       opened = true;
-      ws.send(JSON.stringify({ type: "run", command: text }));
-    };
-
-    ws.onmessage = (event) => {
-      if (sockets.get(term.id) !== ws) return;
-      let frame: { type?: string; data?: string; exitCode?: number; timedOut?: boolean; stopped?: boolean; message?: string };
-      try {
-        frame = JSON.parse(String(event.data)) as typeof frame;
-      } catch {
-        return;
-      }
+      socket.send({ type: "run", command: text });
+    },
+      onFrame(frame) {
+      if (sockets.get(term.id) !== socket) return;
       if (frame.type === "chunk" && typeof frame.data === "string") {
         entry.output += frame.data;
         if (activeId.value === term.id) void scroll();
@@ -425,19 +386,17 @@ async function runStream(command = active.value?.draft ?? ""): Promise<void> {
         closeSocket(term.id);
         if (activeId.value === term.id) void scroll();
       }
-    };
-
-    ws.onerror = () => {
+    },
+      onError() {
       if (settled) return;
       closeSocket(term.id);
       if (!opened) {
         settled = true;
         void runFallbackHttp(term, entry, text);
       }
-    };
-
-    ws.onclose = () => {
-      if (sockets.get(term.id) === ws) sockets.delete(term.id);
+    },
+      onClose() {
+      if (sockets.get(term.id) === socket) sockets.delete(term.id);
       if (settled) return;
       settled = true;
       if (!opened) {
@@ -448,7 +407,9 @@ async function runStream(command = active.value?.draft ?? ""): Promise<void> {
       entry.exitCode = 1;
       term.busy = false;
       if (activeId.value === term.id) void scroll();
-    };
+    },
+    });
+    sockets.set(term.id, socket);
   } catch {
     void runFallbackHttp(term, entry, text);
   }
@@ -471,10 +432,8 @@ watch(activeId, async (id) => {
   const runtime = runtimes.get(id);
   if (runtime) {
     runtime.fit.fit();
-    const ws = sockets.get(id);
-    if (ws && ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify({ type: "resize", cols: runtime.term.cols, rows: runtime.term.rows }));
-    }
+    const socket = sockets.get(id);
+    if (socket?.isOpen) socket.send({ type: "resize", cols: runtime.term.cols, rows: runtime.term.rows });
     runtime.term.focus();
   }
 });

@@ -236,7 +236,7 @@ watch(selectedId, () => void loadSession());
           会话 diff
         </button>
       </div>
-      <span v-if="tab === 'branch' && branch" class="base-label">{{ branch.baseLabel }}</span>
+      <span v-if="tab === 'branch' && branch" class="base-label">{{ branch.error || branch.baseLabel }}</span>
       <div class="toolbar-right">
         <button v-if="tab === 'branch' && unstagedFiles.length > 0" type="button" class="ghost" :disabled="busyPath !== ''" @click="stageAll()">
           全部暂存
@@ -394,7 +394,8 @@ watch(selectedId, () => void loadSession());
       </div>
 
       <div v-else class="single-scroll">
-        <DiffFileList :files="branch?.files ?? []" actionable @quote="quoteToChat" />
+        <p v-if="branch?.error" class="hint">{{ branch.error }}</p>
+        <DiffFileList v-else :files="branch?.files ?? []" actionable @quote="quoteToChat" />
       </div>
     </div>
 

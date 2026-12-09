@@ -201,14 +201,14 @@ export function createConfigRouter(deps: {
     res.json({ ok: true });
   });
 
-  router.get("/files", (req, res) => {
+  router.get("/files", async (req, res) => {
     const workspace = validateWorkspace(configs.read().workspaceRoot);
     if (!workspace) {
       sendJson(res, 400, { message: "仓库路径无效" });
       return;
     }
     const query = typeof req.query.q === "string" ? req.query.q.slice(0, 200) : "";
-    res.json({ files: listWorkspaceFiles(workspace, query) });
+    res.json({ files: await listWorkspaceFiles(workspace, query) });
   });
 
   return router;

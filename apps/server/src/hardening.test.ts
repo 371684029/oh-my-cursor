@@ -68,18 +68,34 @@ describe("1.0.0 hardening & reliability", () => {
     });
   });
 
-  it("enforces local Host and Origin guards while permitting loopback and proxy same-host", () => {
-    expect(isAllowedHost({ headers: { host: "127.0.0.1:3000" } })).toBe(true);
-    expect(isAllowedHost({ headers: { host: "localhost:3000" } })).toBe(true);
-    expect(isAllowedHost({ headers: { host: "evil.example:3000" } })).toBe(false);
+  it("enforces local Host and Origin guards and ignores client-supplied forwarded headers", () => {
+    const previousAllowed = process.env.OH_MY_CURSOR_ALLOWED_HOSTS;
+    expect(isAllowedHost({ headers: { host: "127.0.0.1:8787" } })).toBe(true);
+    expect(isAllowedHost({ headers: { host: "localhost:8787" } })).toBe(true);
+    expect(isAllowedHost({ headers: { host: "evil.example:8787" } })).toBe(false);
     expect(
       isAllowedHost({
         headers: {
-          host: "preview.example.run.app",
-          "x-forwarded-host": "preview.example.run.app",
+          host: "evil.example:8787",
+          "x-forwarded-host": "evil.example:8787",
+          "x-forwarded-proto": "https",
+          "x-forwarded-for": "1.2.3.4",
         },
       }),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      isAllowedOrigin({
+        headers: {
+          host: "127.0.0.1:8787",
+          origin: "https://evil.example",
+          "x-forwarded-host": "evil.example",
+        },
+      }),
+    ).toBe(false);
+    process.env.OH_MY_CURSOR_ALLOWED_HOSTS = "preview.example.run.app";
+    expect(isAllowedHost({ headers: { host: "preview.example.run.app" } })).toBe(true);
+    if (previousAllowed === undefined) delete process.env.OH_MY_CURSOR_ALLOWED_HOSTS;
+    else process.env.OH_MY_CURSOR_ALLOWED_HOSTS = previousAllowed;
 
     expect(
       isAllowedOrigin({
@@ -144,7 +160,20 @@ describe("1.0.0 hardening & reliability", () => {
       body: form,
     }).then((r) => r.json())) as { id: string };
 
-    expect((await fetch(`http://127.0.0.1:${port}/api/attachments/${meta.id}`)).status).toBe(200);
+    const downloaded = await fetch(`http://127.0.0.1:${port}/api/attachments/${meta.id}`);
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers.get("content-type")).toContain("application/octet-stream");
+    expect(downloaded.headers.get("content-disposition")).toContain("attachment");
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const image = new FormData();
+    image.set("file", new Blob([png], { type: "text/html" }), "pic.html");
+    const picture = (await fetch(`http://127.0.0.1:${port}/api/sessions/${session.id}/attachments`, {
+      method: "POST",
+      body: image,
+    }).then((r) => r.json())) as { id: string };
+    const inline = await fetch(`http://127.0.0.1:${port}/api/attachments/${picture.id}`);
+    expect(inline.headers.get("content-type")).toContain("image/png");
+    expect(inline.headers.get("content-disposition")).toBeNull();
     const deleted = await fetch(`http://127.0.0.1:${port}/api/sessions/${session.id}`, { method: "DELETE" });
     expect(deleted.status).toBe(200);
     expect((await fetch(`http://127.0.0.1:${port}/api/attachments/${meta.id}`)).status).toBe(404);

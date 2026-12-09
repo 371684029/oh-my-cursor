@@ -3,6 +3,7 @@ import type { Block, HealthResponse } from "@oh-my-cursor/protocol";
 import { deriveConnectionState } from "./connection";
 import { mergeDraftText } from "./draftBridge";
 import { renderMarkdown } from "./markdown";
+import { parseTerminalFrame } from "./terminalSocket";
 import { transcriptFromBlocks } from "./transcript";
 
 const baseHealth: HealthResponse = {
@@ -104,6 +105,14 @@ describe("transcriptFromBlocks", () => {
       { kind: "event", event: { type: "assistant.delta", text: "世界" } },
     ];
     expect(transcriptFromBlocks(blocks)).toBe("【用户】\n你好\n\n【助手】\n世界");
+  });
+});
+
+describe("parseTerminalFrame", () => {
+  it("accepts a terminal frame and rejects junk", () => {
+    expect(parseTerminalFrame('{"type":"chunk","data":"hi"}')).toEqual({ type: "chunk", data: "hi" });
+    expect(parseTerminalFrame("not-json")).toBeNull();
+    expect(parseTerminalFrame("[]")).toBeNull();
   });
 });
 

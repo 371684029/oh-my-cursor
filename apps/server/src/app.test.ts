@@ -654,7 +654,23 @@ describe("gateway", () => {
     });
     expect(running?.spawns[0]?.args).toContain("--force");
     expect(running?.spawns[0]?.args).not.toContain("--mode");
-    expect(running?.spawns[0]?.args.at(-1)).toContain("/goal 把登录改成中文");
+    expect(running?.spawns[0]?.args.at(-1)).toContain("目标：把登录改成中文");
+    expect(running?.spawns[0]?.args.at(-1)).not.toContain("/goal");
+    const stored = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const deltas = stored.blocks.filter((block) => block.kind === "event" && block.event.type === "assistant.delta");
+    expect(deltas).toHaveLength(2);
+    const first = deltas[0];
+    expect(first?.kind).toBe("event");
+    if (!first || first.kind !== "event" || first.event.type !== "assistant.delta") {
+      throw new Error("缺少合并后的助手增量");
+    }
+    expect(first.event.text).toContain("已收到：");
+    expect(first.event.text).toContain("目标：把登录改成中文");
+    const sessionFile = fs.readdirSync(path.join(home, "sessions")).find((name) => name.endsWith(".json"));
+    expect(sessionFile).toBeTruthy();
+    expect(fs.statSync(path.join(home, "sessions", sessionFile!)).mode & 0o777).toBe(0o600);
   });
 
   it("runs debug with /debug and records usage from the result", async () => {
@@ -685,7 +701,8 @@ describe("gateway", () => {
     });
     expect(running?.spawns[0]?.args).toContain("--force");
     expect(running?.spawns[0]?.args).not.toContain("--mode");
-    expect(running?.spawns[0]?.args.at(-1)).toContain("/debug 测试 401");
+    expect(running?.spawns[0]?.args.at(-1)).toContain("现象：测试 401");
+    expect(running?.spawns[0]?.args.at(-1)).not.toContain("/debug");
     const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
       res.json(),
     )) as SessionResponse;

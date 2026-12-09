@@ -2,6 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import type { Writable } from "node:stream";
 import { terminateProcess } from "./runner.js";
+import { scrubbedShellEnv } from "./shellEnv.js";
 
 export interface PtySession {
   mode: "pty";
@@ -197,18 +198,12 @@ function pickShell(): string {
 }
 
 function sanitizePtyEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
+  return scrubbedShellEnv({
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
     LANG: process.env.LANG || "C.UTF-8",
     LC_ALL: process.env.LC_ALL || process.env.LANG || "C.UTF-8",
-  };
-  delete env.NO_COLOR;
-  delete env.CURSOR_API_KEY;
-  delete env.CURSOR_API_KEYS;
-  delete env.OH_MY_CURSOR_PROVIDER_KEY;
-  return env;
+  });
 }
 
 let cachedPythonPty: boolean | null = null;

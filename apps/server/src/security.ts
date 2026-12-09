@@ -39,19 +39,8 @@ export function isAllowedHost(req: Pick<IncomingMessage, "headers">): boolean {
   const host = firstHeaderValue(req.headers.host);
   if (!host) return false;
   if (isLoopbackHost(host)) return true;
-
-  const hostname = normalizeHostname(host);
-  if (extraAllowedHosts().has(hostname)) return true;
-
-  // Allow reverse-proxied preview environments (e.g. Cloud Run / AI Studio proxy)
-  // where a trusted proxy sets X-Forwarded-Host / X-Forwarded-Proto matching Host.
-  const forwardedHost = firstHeaderValue(req.headers["x-forwarded-host"]);
-  const forwardedProto = firstHeaderValue(req.headers["x-forwarded-proto"]);
-  if (forwardedHost && normalizeHostname(forwardedHost) === hostname) return true;
-  if (forwardedProto && (forwardedProto === "https" || forwardedProto === "http") && req.headers["x-forwarded-for"]) {
-    return true;
-  }
-  return false;
+  // Client-supplied X-Forwarded-* is not a proxy. Preview hosts go in OH_MY_CURSOR_ALLOWED_HOSTS.
+  return extraAllowedHosts().has(normalizeHostname(host));
 }
 
 export function isAllowedOrigin(req: Pick<IncomingMessage, "headers">): boolean {
@@ -68,13 +57,12 @@ export function isAllowedOrigin(req: Pick<IncomingMessage, "headers">): boolean 
   const originHost = originUrl.host.toLowerCase();
   const originHostname = normalizeHostname(originHost);
   const host = firstHeaderValue(req.headers.host).toLowerCase();
-  const forwardedHost = firstHeaderValue(req.headers["x-forwarded-host"]).toLowerCase();
 
   if (host && originHost === host) return true;
-  if (forwardedHost && originHost === forwardedHost) return true;
 
-  // Permit local dev proxy (e.g. Vite on 127.0.0.1:5173 -> gateway on 127.0.0.1:8787)
-  if (isLoopbackHost(originHostname) && (isLoopbackHost(host) || isLoopbackHost(forwardedHost))) {
+  // Permit local dev proxy (e.g. Vite on 127.0.0.1:5173 -> gateway on 127.0.0.1:8787).
+  // Do not trust X-Forwarded-Host here: the browser can set it.
+  if (isLoopbackHost(originHostname) && isLoopbackHost(host)) {
     return true;
   }
 

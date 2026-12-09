@@ -3,7 +3,6 @@ import path from "node:path";
 import type { AttachmentMeta } from "@oh-my-cursor/protocol";
 import { writeFileAtomic } from "./store.js";
 
-const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_PER_SESSION = 32;
 
@@ -21,6 +20,42 @@ export interface IncomingFile {
   originalName: string;
   mediaType: string;
   bytes: number;
+}
+
+export function sniffImageType(header: Buffer): "image/png" | "image/jpeg" | "image/gif" | "image/webp" | null {
+  if (header.length >= 8 && header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47) {
+    return "image/png";
+  }
+  if (header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) return "image/jpeg";
+  if (header.length >= 6) {
+    const sig = header.subarray(0, 6).toString("ascii");
+    if (sig === "GIF87a" || sig === "GIF89a") return "image/gif";
+  }
+  if (
+    header.length >= 12 &&
+    header.subarray(0, 4).toString("ascii") === "RIFF" &&
+    header.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+export function attachmentResponseHeaders(
+  filePath: string,
+  downloadName: string,
+): { contentType: string; disposition?: string } {
+  const header = Buffer.alloc(16);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    fs.readSync(fd, header, 0, header.length, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const image = sniffImageType(header);
+  if (image) return { contentType: image };
+  const safe = downloadName.replace(/["\r\n\\]/g, "").trim() || "download";
+  return { contentType: "application/octet-stream", disposition: `attachment; filename="${safe}"` };
 }
 
 function displayName(name: string): string {
@@ -50,8 +85,11 @@ export function attachmentStore(home: string) {
     save(sessionId: string, file: IncomingFile): { ok: true; meta: AttachmentMeta } | { ok: false; message: string } {
       if (!file.buffer.byteLength || file.bytes <= 0) return { ok: false, message: "文件无效" };
       if (file.bytes > MAX_BYTES || file.buffer.byteLength > MAX_BYTES) return { ok: false, message: "文件太大" };
-      const mediaType = (file.mediaType || "application/octet-stream").split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
-      if (mediaType.startsWith("image/") && !IMAGE_TYPES.has(mediaType)) return { ok: false, message: "不支持的图片" };
+      const claimed =
+        (file.mediaType || "application/octet-stream").split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+      const sniffed = sniffImageType(file.buffer.subarray(0, 16));
+      if (!sniffed && claimed.startsWith("image/")) return { ok: false, message: "不支持的图片" };
+      const mediaType = sniffed ?? claimed;
       const items = readIndex();
       if (items.filter((item) => item.sessionId === sessionId).length >= MAX_PER_SESSION) {
         return { ok: false, message: "附件太多" };
@@ -64,7 +102,7 @@ export function attachmentStore(home: string) {
       const meta: AttachmentMeta = {
         id,
         name: displayName(file.originalName),
-        kind: IMAGE_TYPES.has(mediaType) ? "image" : "file",
+        kind: sniffed ? "image" : "file",
         mediaType,
         bytes: file.buffer.byteLength,
       };
