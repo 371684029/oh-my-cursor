@@ -42,9 +42,9 @@
 
 ### 2.4 后续专题探讨项
 
-以下方向价值明确，1.2.0 只留下接缝，不在本版接上第二款 CLI：
+以下方向价值明确。多 CLI 内核在 [2.0.0 规划](./2.0.0-planning.md) 改为 ACP Client，不再为每个厂商加一套 `stream-json` 解析：
 
-1. **多 CLI Agent 适配器化（核心长期方向）**：`streamJsonCliAdapter` 已负责拼参数和解析一行。后续再增加 Claude Code、Codex CLI 等适配器，不要把厂商分支写进 `SessionRunner`。
+1. **ACP 注册表（2.0.0）**：oh-my-cursor 做 Client，内置 Cursor、grok build、OpenCode、Claude、Codex。代理差异留在注册表，不写进 `SessionRunner` 的厂商分支。1.2.0 的 `streamJsonCliAdapter` 只服务到 1.2。
 2. **异步任务完成通知**：长耗时任务完成、异常或待确认时的桌面通知/提醒机制。
 3. **仓库规范与可复用工作流**：仓库规范文件（如 `AGENTS.md` / `.cursorrules`）可视化与高频提示词模板、斜杠命令工作流。
 
