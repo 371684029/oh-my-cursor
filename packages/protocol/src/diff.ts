@@ -3,6 +3,8 @@ import type { Block } from "./types.js";
 export interface DiffLine {
   kind: "add" | "del" | "ctx";
   text: string;
+  oldLine?: number;
+  newLine?: number;
 }
 
 export interface FileDiff {
@@ -47,9 +49,18 @@ function numberField(record: Record<string, unknown> | null, keys: string[]): nu
 
 export function parseUnifiedDiff(raw: string): DiffLine[] {
   const lines: DiffLine[] = [];
+  let oldLine: number | undefined;
+  let newLine: number | undefined;
   for (const line of raw.split(/\r?\n/)) {
+    if (line.startsWith("@@")) {
+      const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (hunk) {
+        oldLine = Number(hunk[1]);
+        newLine = Number(hunk[2]);
+      }
+      continue;
+    }
     if (
-      line.startsWith("@@") ||
       line.startsWith("---") ||
       line.startsWith("+++") ||
       line.startsWith("diff ") ||
@@ -58,9 +69,32 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
     ) {
       continue;
     }
-    if (line.startsWith("+")) lines.push({ kind: "add", text: line.slice(1) });
-    else if (line.startsWith("-")) lines.push({ kind: "del", text: line.slice(1) });
-    else if (line.startsWith(" ")) lines.push({ kind: "ctx", text: line.slice(1) });
+    if (line.startsWith("+")) {
+      const entry: DiffLine = { kind: "add", text: line.slice(1) };
+      if (newLine !== undefined) {
+        entry.newLine = newLine;
+        newLine += 1;
+      }
+      lines.push(entry);
+    } else if (line.startsWith("-")) {
+      const entry: DiffLine = { kind: "del", text: line.slice(1) };
+      if (oldLine !== undefined) {
+        entry.oldLine = oldLine;
+        oldLine += 1;
+      }
+      lines.push(entry);
+    } else if (line.startsWith(" ")) {
+      const entry: DiffLine = { kind: "ctx", text: line.slice(1) };
+      if (oldLine !== undefined) {
+        entry.oldLine = oldLine;
+        oldLine += 1;
+      }
+      if (newLine !== undefined) {
+        entry.newLine = newLine;
+        newLine += 1;
+      }
+      lines.push(entry);
+    }
     if (lines.length >= MAX_LINES) break;
   }
   return lines;
@@ -82,23 +116,23 @@ export function diffTexts(before: string, after: string): DiffLine[] {
   let j = 0;
   while (i < n && j < m && lines.length < MAX_LINES) {
     if (left[i] === right[j]) {
-      lines.push({ kind: "ctx", text: left[i] ?? "" });
+      lines.push({ kind: "ctx", text: left[i] ?? "", oldLine: i + 1, newLine: j + 1 });
       i += 1;
       j += 1;
     } else if (scores[i + 1][j] >= scores[i][j + 1]) {
-      lines.push({ kind: "del", text: left[i] ?? "" });
+      lines.push({ kind: "del", text: left[i] ?? "", oldLine: i + 1 });
       i += 1;
     } else {
-      lines.push({ kind: "add", text: right[j] ?? "" });
+      lines.push({ kind: "add", text: right[j] ?? "", newLine: j + 1 });
       j += 1;
     }
   }
   while (i < n && lines.length < MAX_LINES) {
-    lines.push({ kind: "del", text: left[i] ?? "" });
+    lines.push({ kind: "del", text: left[i] ?? "", oldLine: i + 1 });
     i += 1;
   }
   while (j < m && lines.length < MAX_LINES) {
-    lines.push({ kind: "add", text: right[j] ?? "" });
+    lines.push({ kind: "add", text: right[j] ?? "", newLine: j + 1 });
     j += 1;
   }
   return lines;

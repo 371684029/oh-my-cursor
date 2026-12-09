@@ -1,21 +1,29 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { GitCompare, ListChecks, ScrollText, Settings, SquarePen, Terminal } from "lucide-vue-next";
+import { ArrowLeft, GitCompare, ListChecks, PanelLeft, ScrollText, Search, Terminal } from "lucide-vue-next";
+import CommandPalette from "./components/CommandPalette.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
+import SettingsDialog from "./components/SettingsDialog.vue";
 import { useSessionStore } from "./stores/session";
+
+const SIDEBAR_COLLAPSE_KEY = "oh-my-cursor-sidebar-collapsed";
 
 const route = useRoute();
 const store = useSessionStore();
 const drawer = ref(false);
+const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "1");
+const paletteOpen = ref(false);
 const titleEditing = ref(false);
 const titleDraft = ref("");
 const titleInput = ref<HTMLInputElement | null>(null);
+
 const isLogs = computed(() => route.path.startsWith("/logs"));
 const isDiff = computed(() => route.path.startsWith("/diff"));
 const isGrok = computed(() => route.path.startsWith("/grok-config"));
 const isPlans = computed(() => route.path.startsWith("/plans"));
 const isTerminal = computed(() => route.path.startsWith("/terminal"));
+
 const pageTitle = computed(() => {
   if (isGrok.value) return "grok 配置";
   if (isLogs.value) return "日志";
@@ -24,29 +32,39 @@ const pageTitle = computed(() => {
   if (isTerminal.value) return "终端";
   return "";
 });
-const statusTitle = computed(() => store.connectionTitle);
+
 let timer = 0;
+
+function toggleSidebar(): void {
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  localStorage.setItem(SIDEBAR_COLLAPSE_KEY, sidebarCollapsed.value ? "1" : "0");
+}
+
+function onGlobalKey(event: KeyboardEvent): void {
+  if (!(event.metaKey || event.ctrlKey)) return;
+  const key = event.key.toLowerCase();
+  if (key === "k") {
+    event.preventDefault();
+    paletteOpen.value = !paletteOpen.value;
+    return;
+  }
+  if (key === "b") {
+    event.preventDefault();
+    toggleSidebar();
+  }
+}
 
 onMounted(() => {
   void store.refresh();
   void store.restore();
   timer = window.setInterval(() => void store.refresh(), 4000);
-  window.addEventListener("keydown", onSearchKey);
+  window.addEventListener("keydown", onGlobalKey);
 });
 
 onUnmounted(() => {
   window.clearInterval(timer);
-  window.removeEventListener("keydown", onSearchKey);
+  window.removeEventListener("keydown", onGlobalKey);
 });
-
-function onSearchKey(event: KeyboardEvent): void {
-  if (event.key !== "k" || !(event.metaKey || event.ctrlKey)) return;
-  event.preventDefault();
-  drawer.value = true;
-  window.setTimeout(() => {
-    document.querySelector<HTMLInputElement>("[data-testid=session-search]")?.focus();
-  }, 0);
-}
 
 function startTitleEdit(): void {
   if (!store.sessionId) return;
@@ -83,104 +101,117 @@ function onTitleKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="shell">
-    <header class="topbar">
-      <template v-if="pageTitle">
-        <span class="top-brand only-narrow">
-          <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
-          <span class="product">oh-my-cursor</span>
-        </span>
-        <span class="brand">{{ pageTitle }}</span>
-        <span class="spacer" />
-        <div class="top-actions">
-          <button v-if="isLogs" type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
-            会话
+    <div class="body">
+      <SessionSidebar
+        :open="drawer"
+        :collapsed="sidebarCollapsed"
+        @close="drawer = false"
+        @toggle-collapse="toggleSidebar()"
+        @open-palette="paletteOpen = true"
+      />
+      <div class="view">
+        <header class="topbar">
+          <button
+            v-if="sidebarCollapsed"
+            type="button"
+            class="icon-btn"
+            title="展开侧栏 (Ctrl+B)"
+            aria-label="展开侧栏"
+            data-testid="expand-sidebar"
+            @click="toggleSidebar()"
+          >
+            <PanelLeft :size="16" aria-hidden="true" />
           </button>
-          <router-link class="ghost" to="/">返回对话</router-link>
-        </div>
-      </template>
-      <template v-else>
-        <span class="top-brand only-narrow">
-          <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
-          <span class="product">oh-my-cursor</span>
-        </span>
-        <input
-          v-if="titleEditing"
-          ref="titleInput"
-          v-model="titleDraft"
-          class="title-input"
-          type="text"
-          maxlength="80"
-          data-testid="session-title-input"
-          aria-label="会话标题"
-          @blur="commitTitleEdit()"
-          @keydown="onTitleKeydown"
-        />
-        <button
-          v-else
-          type="button"
-          class="title"
-          data-testid="session-title"
-          :disabled="!store.sessionId"
-          :title="store.sessionId ? '点击重命名' : ''"
-          @click="startTitleEdit()"
-        >
-          {{ store.title }}
-        </button>
-        <div class="top-actions">
-          <button type="button" class="ghost" data-testid="new-chat" @click="store.newChat()">
-            <SquarePen :size="16" aria-hidden="true" />
-            新对话
-          </button>
+
           <button type="button" class="ghost only-narrow" data-testid="open-sessions" @click="drawer = true">
             会话
           </button>
-          <a
-            class="ghost logs-link"
-            :href="store.sessionId ? `/logs/${store.sessionId}` : '/logs'"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <ScrollText :size="16" aria-hidden="true" />
-            日志
-          </a>
-          <a
-            class="ghost logs-link"
-            :href="store.sessionId ? `/diff/${store.sessionId}` : '/diff'"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <GitCompare :size="16" aria-hidden="true" />
-            Diff
-          </a>
-          <a
-            class="ghost logs-link"
-            :href="store.sessionId ? `/plans?sessionId=${store.sessionId}` : '/plans'"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <ListChecks :size="16" aria-hidden="true" />
-            计划
-          </a>
-          <a class="ghost logs-link" href="/terminal" target="_blank" rel="noopener noreferrer">
-            <Terminal :size="16" aria-hidden="true" />
-            终端
-          </a>
-          <button type="button" class="ghost" @click="store.settingsOpen = true">
-            <Settings :size="16" aria-hidden="true" />
-            设置
-          </button>
-          <span class="status" :title="statusTitle">
-            <i class="dot" :class="{ live: store.connectionLive }" />
-            {{ store.connection }}
-          </span>
-        </div>
-      </template>
-    </header>
-    <div class="body">
-      <SessionSidebar :open="drawer" @close="drawer = false" />
-      <div class="view">
+
+          <template v-if="pageTitle">
+            <router-link class="ghost" to="/">
+              <ArrowLeft :size="14" aria-hidden="true" />
+              对话
+            </router-link>
+            <span class="brand">{{ pageTitle }}</span>
+            <span class="spacer" />
+          </template>
+          <template v-else>
+            <input
+              v-if="titleEditing"
+              ref="titleInput"
+              v-model="titleDraft"
+              class="title-input"
+              type="text"
+              maxlength="80"
+              data-testid="session-title-input"
+              aria-label="会话标题"
+              @blur="commitTitleEdit()"
+              @keydown="onTitleKeydown"
+            />
+            <button
+              v-else
+              type="button"
+              class="title"
+              data-testid="session-title"
+              :disabled="!store.sessionId"
+              :title="store.sessionId ? '点击重命名' : ''"
+              @click="startTitleEdit()"
+            >
+              {{ store.sessionId ? store.title : "新对话" }}
+            </button>
+          </template>
+
+          <nav class="top-actions" aria-label="主导航">
+            <router-link
+              class="ghost"
+              :class="{ 'nav-active': isDiff }"
+              :to="store.sessionId ? `/diff/${store.sessionId}` : '/diff'"
+            >
+              <GitCompare :size="14" aria-hidden="true" />
+              Diff
+            </router-link>
+            <router-link
+              class="ghost"
+              :class="{ 'nav-active': isPlans }"
+              :to="store.sessionId ? `/plans?sessionId=${store.sessionId}` : '/plans'"
+            >
+              <ListChecks :size="14" aria-hidden="true" />
+              计划
+            </router-link>
+            <router-link class="ghost" :class="{ 'nav-active': isTerminal }" to="/terminal">
+              <Terminal :size="14" aria-hidden="true" />
+              终端
+            </router-link>
+            <router-link
+              class="ghost"
+              :class="{ 'nav-active': isLogs }"
+              :to="store.sessionId ? `/logs/${store.sessionId}` : '/logs'"
+            >
+              <ScrollText :size="14" aria-hidden="true" />
+              日志
+            </router-link>
+            <button
+              type="button"
+              class="ghost"
+              title="命令面板 (Ctrl+K)"
+              data-testid="open-palette"
+              @click="paletteOpen = true"
+            >
+              <Search :size="14" aria-hidden="true" />
+              <span class="kbd-hint">⌘K</span>
+            </button>
+          </nav>
+        </header>
         <router-view />
       </div>
     </div>
+
+    <CommandPalette
+      :open="paletteOpen"
+      :sidebar-collapsed="sidebarCollapsed"
+      @close="paletteOpen = false"
+      @toggle-sidebar="toggleSidebar()"
+    />
+    <SettingsDialog v-if="store.settingsOpen" @close="store.settingsOpen = false" />
   </div>
 </template>

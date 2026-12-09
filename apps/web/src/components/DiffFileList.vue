@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import { DIFF_DISPLAY_LINES, type FileDiff } from "@oh-my-cursor/protocol";
 
 const props = withDefaults(
@@ -26,6 +27,7 @@ const emit = defineEmits<{
 }>();
 
 const visible = ref<Record<string, number>>({});
+const collapsed = ref<Record<string, boolean>>({});
 const selectedByFile = ref<Record<string, number[]>>({});
 const anchorByFile = ref<Record<string, number>>({});
 
@@ -51,6 +53,19 @@ function lineMark(kind: "add" | "del" | "ctx"): string {
 
 function keyFor(file: FileDiff, index: number): string {
   return `${file.section ?? "all"}-${file.path}-${index}`;
+}
+
+function isCollapsed(file: FileDiff, index: number): boolean {
+  return Boolean(collapsed.value[keyFor(file, index)]);
+}
+
+function toggleCollapse(file: FileDiff, index: number): void {
+  const key = keyFor(file, index);
+  collapsed.value = { ...collapsed.value, [key]: !collapsed.value[key] };
+}
+
+function hasLineNumbers(file: FileDiff): boolean {
+  return file.lines.some((line) => line.oldLine !== undefined || line.newLine !== undefined);
 }
 
 function visibleLines(file: FileDiff, index: number): FileDiff["lines"] {
@@ -113,10 +128,20 @@ function quoteFile(file: FileDiff, index: number): void {
   <p v-if="props.showEmpty && files.length === 0" class="empty">暂无改动</p>
   <div v-for="(file, index) in files" :key="keyFor(file, index)" class="diff" :class="[file.op, { compact: props.compact }]">
     <div class="diff-head">
-      <span class="pill" :class="file.op">{{ fileLabel(file.op) }}</span>
+      <button
+        v-if="props.compact && file.lines.length"
+        type="button"
+        class="fold-btn"
+        :aria-label="isCollapsed(file, index) ? '展开差异' : '折叠差异'"
+        @click="toggleCollapse(file, index)"
+      >
+        <ChevronRight v-if="isCollapsed(file, index)" :size="14" aria-hidden="true" />
+        <ChevronDown v-else :size="14" aria-hidden="true" />
+      </button>
+      <span class="op-label" :class="file.op">{{ fileLabel(file.op) }}</span>
       <span v-if="file.untracked" class="tag">未跟踪</span>
       <span class="diff-path" :title="file.path">{{ file.path }}</span>
-      <span class="diff-stat">
+      <span class="diff-stat tabular-nums">
         <span v-if="file.added" class="add">+{{ file.added }}</span>
         <span v-if="file.removed" class="del">−{{ file.removed }}</span>
       </span>
@@ -169,7 +194,7 @@ function quoteFile(file: FileDiff, index: number): void {
         </button>
       </div>
     </div>
-    <div v-if="file.lines.length" class="diff-body">
+    <div v-if="file.lines.length && !isCollapsed(file, index)" class="diff-body">
       <div
         v-for="(line, lineIndex) in visibleLines(file, index)"
         :key="lineIndex"
@@ -177,16 +202,20 @@ function quoteFile(file: FileDiff, index: number): void {
         :class="[line.kind, { selectable: props.actionable, selected: isLineSelected(file, index, lineIndex) }]"
         @click="toggleLine(file, index, lineIndex, $event.shiftKey)"
       >
+        <template v-if="hasLineNumbers(file)">
+          <span class="ln tabular-nums">{{ line.oldLine ?? "" }}</span>
+          <span class="ln tabular-nums">{{ line.newLine ?? "" }}</span>
+        </template>
         <span class="mark">{{ lineMark(line.kind) }}</span>
         <span class="code">{{ line.text || " " }}</span>
       </div>
     </div>
-    <p v-if="hasMore(file, index)" class="diff-more-wrap">
+    <p v-if="hasMore(file, index) && !isCollapsed(file, index)" class="diff-more-wrap">
       <button type="button" class="ghost diff-more" @click="expand(file, index)">
         展开更多（已显示 {{ visibleLines(file, index).length }} / {{ file.lines.length }} 行）
       </button>
     </p>
-    <p v-if="file.truncated" class="diff-note">服务端已截断过长 diff</p>
+    <p v-if="file.truncated && !isCollapsed(file, index)" class="diff-note">服务端已截断过长 diff</p>
   </div>
 </template>
 
@@ -194,61 +223,68 @@ function quoteFile(file: FileDiff, index: number): void {
 .empty {
   margin: 0;
   color: var(--text-muted);
+  font-size: 13px;
 }
 
 .diff {
-  margin: 12px 0;
+  margin: 0 0 12px;
   border: 1px solid var(--bg-divider);
-  border-left-width: 3px;
-  border-radius: 12px;
+  border-radius: 9px;
   overflow: hidden;
   background: var(--bg-elevated);
 }
 
-.diff.create {
-  border-left-color: #3fb950;
-}
-
-.diff.delete {
-  border-left-color: #f85149;
-}
-
-.diff.modify {
-  border-left-color: #d4a017;
+.diff.compact {
+  margin: 10px 0;
 }
 
 .diff-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 12px;
-  font-size: 13px;
+  padding: 7px 11px;
+  background: #17191d;
+  font-size: 12.5px;
   flex-wrap: wrap;
 }
 
-.pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  background: rgba(94, 196, 255, 0.15);
+.fold-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
 }
 
-.pill.create {
-  background: rgba(63, 185, 80, 0.2);
-  color: #7ee787;
+.fold-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
-.pill.delete {
-  background: rgba(248, 81, 73, 0.2);
-  color: #ff7b72;
+.op-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--amber);
+  flex: none;
+}
+
+.op-label.create {
+  color: var(--green);
+}
+
+.op-label.delete {
+  color: var(--red);
 }
 
 .tag {
-  padding: 1px 6px;
-  border-radius: 6px;
   font-size: 11px;
-  color: var(--text-secondary);
-  border: 1px solid var(--bg-divider);
+  color: var(--text-muted);
 }
 
 .diff-path {
@@ -257,49 +293,51 @@ function quoteFile(file: FileDiff, index: number): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
+  color: var(--text);
 }
 
 .diff-stat {
   display: flex;
-  gap: 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
 .diff-stat .add {
-  color: #7ee787;
+  color: var(--green);
 }
 
 .diff-stat .del {
-  color: #ff7b72;
+  color: var(--red);
 }
 
 .diff-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
 .act {
   font-size: 12px;
-  padding: 4px 8px;
-  min-height: 28px;
+  padding: 0 8px;
+  height: 26px;
 }
 
 .act.danger {
-  color: #ff7b72;
+  color: var(--red);
 }
 
 .diff-body {
-  max-height: 480px;
+  max-height: 540px;
   overflow: auto;
   border-top: 1px solid var(--bg-divider);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12.5px;
-  line-height: 1.45;
+  background: #111214;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .diff.compact .diff-body {
@@ -308,8 +346,9 @@ function quoteFile(file: FileDiff, index: number): void {
 
 .diff-line {
   display: flex;
-  gap: 8px;
-  padding: 0 12px;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 12px 0 8px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -319,22 +358,21 @@ function quoteFile(file: FileDiff, index: number): void {
 }
 
 .diff-line.selectable:hover {
-  filter: brightness(1.12);
+  filter: brightness(1.1);
 }
 
 .diff-line.selected {
-  box-shadow: inset 3px 0 0 var(--accent);
-  background: rgba(62, 200, 255, 0.22);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .diff-line.add {
-  background: rgba(63, 185, 80, 0.18);
-  color: #7ee787;
+  background: rgba(74, 222, 128, 0.11);
+  color: #86efac;
 }
 
 .diff-line.del {
-  background: rgba(248, 81, 73, 0.18);
-  color: #ff7b72;
+  background: rgba(248, 113, 113, 0.12);
+  color: #fca5a5;
 }
 
 .diff-line.ctx {
@@ -344,12 +382,29 @@ function quoteFile(file: FileDiff, index: number): void {
 .diff-line.add.selected,
 .diff-line.del.selected,
 .diff-line.ctx.selected {
-  background: rgba(62, 200, 255, 0.22);
+  background: rgba(94, 162, 255, 0.18);
+}
+
+.ln {
+  width: 34px;
+  flex: none;
+  text-align: right;
+  color: var(--text-muted);
+  font-size: 11px;
+  user-select: none;
+  padding-right: 4px;
 }
 
 .mark {
   width: 12px;
   flex: none;
+  user-select: none;
+  opacity: 0.85;
+}
+
+.code {
+  flex: 1;
+  min-width: 0;
 }
 
 .diff-note,
@@ -359,5 +414,6 @@ function quoteFile(file: FileDiff, index: number): void {
   border-top: 1px solid var(--bg-divider);
   font-size: 12px;
   color: var(--text-muted);
+  background: #141518;
 }
 </style>

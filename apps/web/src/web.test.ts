@@ -83,6 +83,18 @@ describe("renderMarkdown", () => {
     expect(badHtml).not.toContain("<script");
     expect(badHtml).not.toContain("onerror=");
   });
+
+  it("renders fenced code blocks with language header, copy button, and escaped code", () => {
+    const html = renderMarkdown("```ts\nconst x = '<tag>';\n```");
+    expect(html).toContain('class="code-block"');
+    expect(html).toContain('<span class="code-lang">ts</span>');
+    expect(html).toContain('data-copy-code="1"');
+    expect(html).toContain("&lt;tag&gt;");
+    expect(html).not.toContain("<tag>");
+
+    const plain = renderMarkdown("```\nhello\n```");
+    expect(plain).toContain('<span class="code-lang">text</span>');
+  });
 });
 
 describe("transcriptFromBlocks", () => {

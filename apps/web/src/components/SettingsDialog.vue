@@ -189,7 +189,8 @@ async function remove(id: string): Promise<void> {
 .backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.58);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -200,10 +201,10 @@ async function remove(id: string): Promise<void> {
   width: min(520px, 100%);
   max-height: min(90vh, 760px);
   overflow: auto;
-  background: #0d1524;
-  border: 1px solid var(--bg-divider);
-  border-radius: 18px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(62, 200, 255, 0.08);
+  background: var(--bg-elevated);
+  border: 1px solid var(--bg-divider-strong);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
   padding: 22px 22px 18px;
   display: flex;
   flex-direction: column;

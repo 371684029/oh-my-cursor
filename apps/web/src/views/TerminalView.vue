@@ -119,25 +119,25 @@ async function ensurePtyRuntime(id: number): Promise<PtyRuntime | null> {
     lineHeight: 1.35,
     scrollback: 5000,
     theme: {
-      background: "#070b14",
-      foreground: "#e6edf3",
-      cursor: "#3ec8ff",
-      selectionBackground: "rgba(62, 200, 255, 0.28)",
-      black: "#0d1524",
-      red: "#ff7b72",
-      green: "#7ee787",
-      yellow: "#e3b341",
-      blue: "#5ec4ff",
-      magenta: "#d2a8ff",
-      cyan: "#39c5cf",
-      white: "#e6edf3",
-      brightBlack: "#6e7681",
-      brightRed: "#ffa198",
-      brightGreen: "#56d364",
-      brightYellow: "#f2cc60",
-      brightBlue: "#79c0ff",
-      brightMagenta: "#e2c5ff",
-      brightCyan: "#56d4dd",
+      background: "#111214",
+      foreground: "#eceef2",
+      cursor: "#eceef2",
+      selectionBackground: "rgba(94, 162, 255, 0.28)",
+      black: "#1a1c20",
+      red: "#f87171",
+      green: "#4ade80",
+      yellow: "#fbbf24",
+      blue: "#5ea2ff",
+      magenta: "#c084fc",
+      cyan: "#38bdf8",
+      white: "#eceef2",
+      brightBlack: "#676e79",
+      brightRed: "#fca5a5",
+      brightGreen: "#86efac",
+      brightYellow: "#fde68a",
+      brightBlue: "#93c5fd",
+      brightMagenta: "#d8b4fe",
+      brightCyan: "#7dd3fc",
       brightWhite: "#ffffff",
     },
   });
@@ -616,7 +616,8 @@ onUnmounted(() => {
   background: transparent;
 }
 .tab.active {
-  background: rgba(62, 200, 255, 0.14);
+  background: var(--bg-active);
+  color: var(--text);
 }
 .tab-name,
 .tab-close,
@@ -624,7 +625,8 @@ onUnmounted(() => {
   border: 0;
   background: transparent;
   color: inherit;
-  min-height: 34px;
+  min-height: 30px;
+  font-size: 12.5px;
 }
 .tab-name {
   padding: 0 8px 0 10px;
@@ -643,19 +645,15 @@ onUnmounted(() => {
 }
 .mode-badge {
   font-size: 12px;
-  color: var(--text-secondary);
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--bg-divider);
-  background: var(--bg-elevated);
+  color: var(--text-muted);
   white-space: nowrap;
 }
 .banner {
   margin: 0;
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--text-secondary);
-  background: rgba(212, 160, 23, 0.12);
+  background: rgba(251, 191, 36, 0.08);
   border-bottom: 1px solid var(--bg-divider);
 }
 .stage {
@@ -668,8 +666,8 @@ onUnmounted(() => {
 .pty-wrap {
   flex: 1;
   min-height: 0;
-  padding: 10px 12px;
-  background: #070b14;
+  padding: 10px 14px;
+  background: #111214;
   display: flex;
 }
 .pty-host {

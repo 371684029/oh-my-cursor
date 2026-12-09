@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { FolderGit2, PanelLeftClose, Settings, SquarePen } from "lucide-vue-next";
 import { ApiError } from "../api";
 import { useSessionStore } from "../stores/session";
 
-defineProps<{ open: boolean }>();
-const emit = defineEmits<{ close: [] }>();
+defineProps<{ open: boolean; collapsed: boolean }>();
+const emit = defineEmits<{ close: []; "toggle-collapse": []; "open-palette": [] }>();
 
 const store = useSessionStore();
 const route = useRoute();
@@ -32,10 +33,10 @@ function relativeTime(iso: string): string {
   if (Number.isNaN(then)) return "";
   const minutes = Math.max(0, Math.floor((Date.now() - then) / 60000));
   if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes}分钟`;
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}小时`;
-  return `${Math.floor(hours / 24)}天`;
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
 }
 
 function startRename(id: string, current: string, event: Event): void {
@@ -73,6 +74,13 @@ function onRenameKeydown(id: string, event: KeyboardEvent): void {
   }
 }
 
+async function startNewChat(): Promise<void> {
+  notice.value = "";
+  await store.newChat();
+  if (route.path !== "/") await router.push("/");
+  emit("close");
+}
+
 async function choose(id: string): Promise<void> {
   if (editingId.value) return;
   notice.value = "";
@@ -98,50 +106,98 @@ async function remove(id: string, event: Event): Promise<void> {
 
 <template>
   <div v-if="open" class="backdrop" data-testid="sidebar-backdrop" @click="emit('close')" />
-  <aside class="sidebar" :class="{ open }" data-testid="session-sidebar">
-    <div class="brand-lockup">
-      <img class="mark" src="/icon.svg" alt="" width="22" height="22" />
-      <span class="product">oh-my-cursor</span>
+  <aside class="sidebar" :class="{ open, collapsed }" data-testid="session-sidebar">
+    <div class="sidebar-top">
+      <div class="brand-lockup">
+        <img class="mark" src="/icon.svg" alt="" width="20" height="20" />
+        <span class="product">oh-my-cursor</span>
+        <button
+          type="button"
+          class="icon-btn"
+          title="折叠侧栏 (Ctrl+B)"
+          aria-label="折叠侧栏"
+          data-testid="collapse-sidebar"
+          @click="emit('toggle-collapse')"
+        >
+          <PanelLeftClose :size="15" aria-hidden="true" />
+        </button>
+      </div>
+
+      <button type="button" class="new-chat-btn" data-testid="new-chat" @click="startNewChat()">
+        <SquarePen :size="14" aria-hidden="true" />
+        <span>新对话</span>
+      </button>
+
+      <div class="search-row">
+        <input v-model="query" class="search" type="search" placeholder="筛选会话…" data-testid="session-search" />
+        <button
+          type="button"
+          class="palette-btn"
+          title="命令面板 (Ctrl+K)"
+          aria-label="打开命令面板"
+          data-testid="sidebar-palette-btn"
+          @click="emit('open-palette')"
+        >
+          ⌘K
+        </button>
+      </div>
+
+      <p class="repo" data-testid="repo-name" :title="store.config?.workspaceRoot || ''">
+        <FolderGit2 :size="13" aria-hidden="true" />
+        <span class="repo-text">{{ repoName }}</span>
+      </p>
     </div>
-    <p v-if="repoName !== 'oh-my-cursor'" class="repo" data-testid="repo-name" :title="store.config?.workspaceRoot || ''">
-      {{ repoName }}
-    </p>
-    <input v-model="query" class="search" type="search" placeholder="搜索" data-testid="session-search" />
-    <p v-if="notice" class="notice">{{ notice }}</p>
-    <p v-if="store.sessions.length === 0" class="empty" data-testid="session-empty">还没有对话</p>
-    <p v-else-if="visible.length === 0" class="empty">没有匹配的对话</p>
-    <button
-      v-for="session in visible"
-      :key="session.id"
-      type="button"
-      class="row"
-      :class="{ active: session.id === store.sessionId }"
-      data-testid="session-row"
-      @click="choose(session.id)"
-    >
-      <input
-        v-if="editingId === session.id"
-        v-model="editDraft"
-        class="name-input"
-        type="text"
-        maxlength="80"
-        data-testid="session-rename-input"
-        @click.stop
-        @blur="commitRename(session.id)"
-        @keydown="onRenameKeydown(session.id, $event)"
-      />
-      <span
-        v-else
-        class="name"
-        :title="'双击重命名'"
-        data-testid="session-row-title"
-        @dblclick="startRename(session.id, session.title || '未命名', $event)"
+
+    <div class="session-list">
+      <p v-if="notice" class="notice">{{ notice }}</p>
+      <p v-if="store.sessions.length === 0" class="empty" data-testid="session-empty">还没有对话</p>
+      <p v-else-if="visible.length === 0" class="empty">没有匹配的对话</p>
+      <button
+        v-for="session in visible"
+        :key="session.id"
+        type="button"
+        class="row"
+        :class="{ active: session.id === store.sessionId }"
+        data-testid="session-row"
+        @click="choose(session.id)"
       >
-        {{ session.title || "未命名" }}
+        <i v-if="session.status === 'running'" class="dot running" aria-label="运行中" />
+        <i v-else-if="session.status === 'error'" class="dot error" aria-label="异常" />
+        <input
+          v-if="editingId === session.id"
+          v-model="editDraft"
+          class="name-input"
+          type="text"
+          maxlength="80"
+          data-testid="session-rename-input"
+          @click.stop
+          @blur="commitRename(session.id)"
+          @keydown="onRenameKeydown(session.id, $event)"
+        />
+        <span
+          v-else
+          class="name"
+          title="双击重命名"
+          data-testid="session-row-title"
+          @dblclick="startRename(session.id, session.title || '未命名', $event)"
+        >
+          {{ session.title || "未命名" }}
+        </span>
+        <span v-if="session.status === 'running'" class="when">进行中</span>
+        <span v-else class="when">{{ relativeTime(session.updatedAt) }}</span>
+        <span class="remove" title="删除会话" aria-label="删除会话" @click="remove(session.id, $event)">×</span>
+      </button>
+    </div>
+
+    <div class="sidebar-footer">
+      <span class="status" :title="store.connectionTitle">
+        <i class="dot" :class="{ live: store.connectionLive }" />
+        {{ store.connection }}
       </span>
-      <span v-if="session.status === 'running'" class="when">进行中</span>
-      <span v-else class="when">{{ relativeTime(session.updatedAt) }}</span>
-      <span class="remove" title="删除" @click="remove(session.id, $event)">×</span>
-    </button>
+      <button type="button" class="ghost" data-testid="open-settings" @click="store.settingsOpen = true">
+        <Settings :size="14" aria-hidden="true" />
+        设置
+      </button>
+    </div>
   </aside>
 </template>

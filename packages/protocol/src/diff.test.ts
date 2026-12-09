@@ -3,19 +3,19 @@ import type { Block } from "./types.js";
 import { diffTexts, fileChangeFromTool, formatDiffReference, parseGitDiff, parseUnifiedDiff, sessionDiffFiles } from "./diff.js";
 
 describe("file diffs", () => {
-  it("colors a unified diff as adds, deletes, and context", () => {
-    expect(parseUnifiedDiff("@@ -1,2 +1,2 @@\n-第一行\n+改过的第一行\n 第二行\n")).toEqual([
-      { kind: "del", text: "第一行" },
-      { kind: "add", text: "改过的第一行" },
-      { kind: "ctx", text: "第二行" },
+  it("colors a unified diff as adds, deletes, and context with line numbers", () => {
+    expect(parseUnifiedDiff("@@ -10,2 +20,2 @@\n-第一行\n+改过的第一行\n 第二行\n")).toEqual([
+      { kind: "del", text: "第一行", oldLine: 10 },
+      { kind: "add", text: "改过的第一行", newLine: 20 },
+      { kind: "ctx", text: "第二行", oldLine: 11, newLine: 21 },
     ]);
   });
 
-  it("diffs old and new text when the tool has no patch", () => {
+  it("diffs old and new text with 1-based line numbers when the tool has no patch", () => {
     expect(diffTexts("旧\n留", "新\n留")).toEqual([
-      { kind: "del", text: "旧" },
-      { kind: "add", text: "新" },
-      { kind: "ctx", text: "留" },
+      { kind: "del", text: "旧", oldLine: 1 },
+      { kind: "add", text: "新", newLine: 1 },
+      { kind: "ctx", text: "留", oldLine: 2, newLine: 2 },
     ]);
   });
 

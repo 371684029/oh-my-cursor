@@ -152,7 +152,7 @@ watch([selectedId, sessionFilter], () => {
           <span class="row-status">{{ statusLabel[row.status] }}</span>
         </span>
         <span class="row-id">{{ row.sessionId }}</span>
-        <span class="row-time">{{ formatTime(row.createdAt) }}</span>
+        <span class="row-time tabular-nums">{{ formatTime(row.createdAt) }}</span>
       </button>
     </aside>
     <div class="detail">
@@ -162,7 +162,7 @@ watch([selectedId, sessionFilter], () => {
         </button>
         <button type="button" class="ghost" @click="copyBody()">复制正文</button>
         <button type="button" class="ghost" :disabled="detail.status !== 'draft'" @click="discard()">作废</button>
-        <button type="button" class="ghost" :disabled="detail.status !== 'draft'" @click="run()">按此执行</button>
+        <button type="button" class="send" :disabled="detail.status !== 'draft'" @click="run()">按此执行</button>
         <span v-if="notice" class="notice">{{ notice }}</span>
       </div>
       <p v-else class="empty">{{ notice || "选择一份计划" }}</p>
@@ -209,8 +209,11 @@ watch([selectedId, sessionFilter], () => {
   color: inherit;
   text-align: left;
 }
+.row:hover {
+  background: var(--bg-hover);
+}
 .row.active {
-  background: rgba(62, 200, 255, 0.14);
+  background: var(--bg-active);
 }
 .row-top {
   display: flex;
@@ -235,16 +238,19 @@ watch([selectedId, sessionFilter], () => {
   padding: 16px;
 }
 .row-id {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.35;
   color: var(--text-muted);
   word-break: break-all;
 }
 .toolbar,
-.editor,
+.editor {
+  padding: 14px 20px;
+}
 .markdown {
-  padding: 16px 20px;
+  max-width: 820px;
+  padding: 18px 24px 32px;
 }
 .toolbar {
   display: flex;

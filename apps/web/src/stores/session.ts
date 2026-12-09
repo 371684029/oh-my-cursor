@@ -331,6 +331,12 @@ export const useSessionStore = defineStore("session", () => {
     }
     return parts.join(" · ");
   });
+  const usagePercent = computed<number | null>(() => {
+    const input = lastUsage.value?.inputTokens ?? 0;
+    const limit = contextLimit(config.value?.model ?? "");
+    if (!limit || input <= 0) return null;
+    return Math.min(100, Math.max(1, Math.round((input / limit) * 100)));
+  });
   const othersRunning = computed(
     () => sessions.value.filter((item) => item.status === "running" && item.id !== sessionId.value).length,
   );
@@ -350,6 +356,7 @@ export const useSessionStore = defineStore("session", () => {
     wsNotice,
     usageTotals,
     usageLine,
+    usagePercent,
     othersRunning,
     busy,
     connection,
