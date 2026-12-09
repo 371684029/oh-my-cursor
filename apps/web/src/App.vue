@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { ArrowLeft, GitCompare, ListChecks, PanelLeft, ScrollText, Search, Terminal } from "lucide-vue-next";
+import { ArrowLeft, Coins, GitCompare, ListChecks, PanelLeft, ScrollText, Search, Terminal } from "lucide-vue-next";
 import CommandPalette from "./components/CommandPalette.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
+import { useQuotasStore } from "./stores/quotas";
 import { useSessionStore } from "./stores/session";
 
 const SIDEBAR_COLLAPSE_KEY = "oh-my-cursor-sidebar-collapsed";
 
 const route = useRoute();
 const store = useSessionStore();
+const quotas = useQuotasStore();
 const drawer = ref(false);
 const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "1");
 const paletteOpen = ref(false);
@@ -21,6 +23,7 @@ const isLogs = computed(() => route.path.startsWith("/logs"));
 const isDiff = computed(() => route.path.startsWith("/diff"));
 const isGrok = computed(() => route.path.startsWith("/grok-config"));
 const isPlans = computed(() => route.path.startsWith("/plans"));
+const isQuotas = computed(() => route.path.startsWith("/quotas"));
 const isTerminal = computed(() => route.path.startsWith("/terminal"));
 const isSettings = computed(() => route.path.startsWith("/settings"));
 
@@ -29,6 +32,7 @@ const pageTitle = computed(() => {
   if (isLogs.value) return "日志";
   if (isDiff.value) return "Diff";
   if (isPlans.value) return "计划";
+  if (isQuotas.value) return "额度";
   if (isTerminal.value) return "终端";
   if (isSettings.value) return "设置";
   return "";
@@ -44,6 +48,7 @@ function toggleSidebar(): void {
 function onFocus(): void {
   void store.refreshHealth();
   void store.loadSessions();
+  void quotas.load();
 }
 
 function onGlobalKey(event: KeyboardEvent): void {
@@ -63,6 +68,7 @@ function onGlobalKey(event: KeyboardEvent): void {
 onMounted(() => {
   void store.refresh();
   void store.restore();
+  void quotas.load();
   timer = window.setInterval(() => void store.refreshHealth(), 4000);
   window.addEventListener("keydown", onGlobalKey);
   window.addEventListener("focus", onFocus);
@@ -170,6 +176,10 @@ function onTitleKeydown(event: KeyboardEvent): void {
           </template>
 
           <nav class="top-actions" aria-label="主导航">
+            <router-link class="ghost" :class="{ 'nav-active': isQuotas }" to="/quotas" data-testid="nav-quotas">
+              <Coins :size="14" aria-hidden="true" />
+              额度
+            </router-link>
             <router-link
               class="ghost"
               :class="{ 'nav-active': isDiff }"

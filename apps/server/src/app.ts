@@ -11,7 +11,9 @@ import { providerStore } from "./provider.js";
 import { PtyManager, type PtySession } from "./ptyManager.js";
 import { redact } from "./redact.js";
 import { createConfigRouter } from "./routes/configRoutes.js";
+import { createQuotaRouter } from "./routes/quotaRoutes.js";
 import { createSessionRouter } from "./routes/sessionRoutes.js";
+import { createQuotaService } from "./quotas.js";
 import type { SpawnFn, SpawnRecord } from "./runner.js";
 import { hostAndOriginGuard, isAllowedHost, isAllowedOrigin } from "./security.js";
 import { SessionRunner } from "./sessionRunner.js";
@@ -87,8 +89,11 @@ export function createApp(options: AppOptions = {}): RunningApp {
     broadcast,
   });
 
+  const quotas = createQuotaService({ home, configs });
+
   app.use("/api", hostAndOriginGuard);
   app.use("/api", createConfigRouter({ configs, pool, providers, runner, secrets }));
+  app.use("/api", createQuotaRouter({ quotas }));
   app.use("/api", createSessionRouter({ home, configs, sessions, logs, attachments, plans, runner, secrets, stamp }));
 
   app.use("/api", (_req, res) => {

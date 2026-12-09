@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { FolderGit2, PanelLeftClose, Settings, SquarePen } from "lucide-vue-next";
+import { FolderGit2, Gift, PanelLeftClose, Settings, SquarePen } from "lucide-vue-next";
 import { ApiError } from "../api";
+import { useQuotasStore } from "../stores/quotas";
 import { useSessionStore } from "../stores/session";
 
 defineProps<{ open: boolean; collapsed: boolean }>();
 const emit = defineEmits<{ close: []; "toggle-collapse": []; "open-palette": [] }>();
 
 const store = useSessionStore();
+const quotas = useQuotasStore();
 const route = useRoute();
 const router = useRouter();
 const query = ref("");
@@ -189,10 +191,25 @@ async function remove(id: string, event: Event): Promise<void> {
       </button>
     </div>
 
+    <router-link
+      v-if="quotas.claimableCount > 0"
+      class="claim-banner"
+      to="/quotas?filter=claimable"
+      :title="`当前有 ${quotas.claimableCount} 个平台有积分可领取`"
+      data-testid="sidebar-claimable"
+      @click="emit('close')"
+    >
+      <span class="claim-banner-left">
+        <Gift :size="13" aria-hidden="true" />
+        <span>今日可领积分</span>
+      </span>
+      <span class="claim-banner-count tabular-nums">{{ quotas.claimableCount }} 家</span>
+    </router-link>
+
     <div class="sidebar-footer">
       <span class="status" :title="store.connectionTitle">
         <i class="dot" :class="{ live: store.connectionLive }" />
-        {{ store.connection }}
+        <span class="status-text">{{ store.connection }}</span>
       </span>
       <router-link
         class="ghost"
@@ -207,3 +224,46 @@ async function remove(id: string, event: Event): Promise<void> {
     </div>
   </aside>
 </template>
+
+<style scoped>
+.claim-banner {
+  margin: 0 10px 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(251, 191, 36, 0.22);
+  background: rgba(251, 191, 36, 0.06);
+  color: var(--text-secondary);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-decoration: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.claim-banner:hover {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.36);
+  color: var(--text);
+}
+
+.claim-banner-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--amber);
+  font-weight: 500;
+}
+
+.claim-banner-count {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

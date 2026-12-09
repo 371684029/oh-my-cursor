@@ -30,6 +30,7 @@ const SPECS: Record<AgentId, AgentSpec> = {
   opencode: { bin: "opencode", authenticate: false, args: () => ["acp"] },
   claude: { bin: "claude-agent-acp", authenticate: false, args: () => [] },
   codex: { bin: "codex-acp", authenticate: false, args: () => [] },
+  dsh: { bin: "dsh", authenticate: false, args: () => ["--profile", "acp"] },
 };
 
 export function normalizeAgentConfig(input: { agentId?: unknown; cursorBin?: unknown }): {

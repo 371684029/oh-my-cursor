@@ -1,0 +1,5 @@
+{
+  "name": "oh-my-cursor",
+  "description": "Self-hosted Chinese dark-mode coding agent control plane with chat, plans, git diff review, logs, and interactive terminal.",
+  "requestFramePermissions": []
+}

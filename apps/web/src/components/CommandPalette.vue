@@ -2,6 +2,8 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
+  Coins,
+  Gift,
   GitCompare,
   ListChecks,
   MessageSquare,
@@ -14,6 +16,7 @@ import {
   Terminal,
 } from "lucide-vue-next";
 import type { ChatMode } from "@oh-my-cursor/protocol";
+import { useQuotasStore } from "../stores/quotas";
 import { useSessionStore } from "../stores/session";
 
 const props = defineProps<{
@@ -31,12 +34,13 @@ interface PaletteItem {
   group: "操作" | "模式" | "会话";
   label: string;
   hint?: string;
-  icon: "new" | "sidebar" | "diff" | "terminal" | "plans" | "logs" | "settings" | "mode" | "session";
+  icon: "new" | "sidebar" | "quotas" | "claim" | "diff" | "terminal" | "plans" | "logs" | "settings" | "mode" | "session";
   run: () => unknown;
 }
 
 const router = useRouter();
 const store = useSessionStore();
+const quotas = useQuotasStore();
 const query = ref("");
 const activeIndex = ref(0);
 const searchInput = ref<HTMLInputElement | null>(null);
@@ -81,6 +85,27 @@ const allItems = computed<PaletteItem[]>(() => {
       hint: "Ctrl+B",
       icon: "sidebar",
       run: () => emit("toggle-sidebar"),
+    },
+    {
+      id: "act-quotas",
+      group: "操作",
+      label: "打开平台额度与积分看板",
+      hint: quotas.claimableCount > 0 ? `今日有 ${quotas.claimableCount} 个平台可领` : "ACP 代理与三档分桶",
+      icon: "quotas",
+      run: () => router.push("/quotas"),
+    },
+    {
+      id: "act-claim-all",
+      group: "操作",
+      label: "一键领取全部可领积分",
+      hint: quotas.autoClaimableCount > 0 ? `顺序领取 ${quotas.autoClaimableCount} 家` : "查看领取状态",
+      icon: "claim",
+      run: async () => {
+        await router.push("/quotas");
+        if (quotas.autoClaimableCount > 0) {
+          await quotas.claimAll();
+        }
+      },
     },
     {
       id: "act-diff",
@@ -242,6 +267,8 @@ function onKeydown(event: KeyboardEvent): void {
           <span class="palette-icon">
             <SquarePen v-if="item.icon === 'new'" :size="14" aria-hidden="true" />
             <PanelLeft v-else-if="item.icon === 'sidebar'" :size="14" aria-hidden="true" />
+            <Coins v-else-if="item.icon === 'quotas'" :size="14" aria-hidden="true" />
+            <Gift v-else-if="item.icon === 'claim'" :size="14" aria-hidden="true" />
             <GitCompare v-else-if="item.icon === 'diff'" :size="14" aria-hidden="true" />
             <Terminal v-else-if="item.icon === 'terminal'" :size="14" aria-hidden="true" />
             <ListChecks v-else-if="item.icon === 'plans'" :size="14" aria-hidden="true" />

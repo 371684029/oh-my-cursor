@@ -1,4 +1,5 @@
 import type {
+  AgentId,
   AttachmentMeta,
   ChatMode,
   ConfigResponse,
@@ -15,6 +16,8 @@ import type {
   LogSummary,
   ProviderApiBackend,
   ProviderResponse,
+  QuotaClaimResponse,
+  QuotasOverviewResponse,
   SessionResponse,
   SessionSummary,
 } from "@oh-my-cursor/protocol";
@@ -196,4 +199,31 @@ export function executePlan(id: string): Promise<{ ok: boolean; sessionId: strin
 
 export function runTerminal(command: string): Promise<{ exitCode: number; output: string; timedOut: boolean }> {
   return request("/api/terminal", { method: "POST", body: JSON.stringify({ command }) });
+}
+
+export function selectAgent(agentId: AgentId): Promise<ConfigResponse> {
+  return request("/api/config/agent", { method: "PATCH", body: JSON.stringify({ agentId }) });
+}
+
+export function getQuotas(): Promise<QuotasOverviewResponse> {
+  return request("/api/quotas");
+}
+
+export function refreshQuotas(): Promise<QuotasOverviewResponse> {
+  return request("/api/quotas/refresh", { method: "POST", body: "{}" });
+}
+
+export function claimQuotas(body: { providerId?: string; all?: boolean }): Promise<QuotaClaimResponse> {
+  return request("/api/quotas/claim", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function patchQuotaPrefs(
+  id: string,
+  body: { includeInAutoClaim?: boolean; permanentLockEnabled?: boolean; markClaimedToday?: boolean },
+): Promise<QuotasOverviewResponse> {
+  return request(`/api/quotas/${encodeURIComponent(id)}/prefs`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
+export function putQuotaSettings(dshHome: string): Promise<QuotasOverviewResponse> {
+  return request("/api/quotas/settings", { method: "PUT", body: JSON.stringify({ dshHome }) });
 }

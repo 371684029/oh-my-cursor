@@ -6,7 +6,7 @@ const children = ["@oh-my-cursor/web", "@oh-my-cursor/server"].map((workspace) =
 
 let shuttingDown = false;
 
-function shutdown(code = 0): void {
+function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   for (const child of children) {

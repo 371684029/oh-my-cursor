@@ -7,6 +7,7 @@ import {
   formatTokenCount,
   formatUsageBrief,
   type AgentEvent,
+  type AgentId,
   type AttachmentMeta,
   type Block,
   type ChatMode,
@@ -30,6 +31,7 @@ import {
   postMessage,
   putConfig,
   removeKey,
+  selectAgent as selectAgentApi,
   stopSession,
   uploadAttachment,
 } from "../api";
@@ -296,6 +298,11 @@ export const useSessionStore = defineStore("session", () => {
     await refresh();
   }
 
+  async function selectAgent(agentId: AgentId): Promise<void> {
+    config.value = await selectAgentApi(agentId);
+    await refreshHealth();
+  }
+
   async function saveKey(token: string): Promise<void> {
     await addKey(token);
     await refresh();
@@ -386,6 +393,7 @@ export const useSessionStore = defineStore("session", () => {
     send,
     stop,
     saveConfig,
+    selectAgent,
     saveKey,
     deleteKey,
     saveModel,

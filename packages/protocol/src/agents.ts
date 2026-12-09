@@ -1,4 +1,4 @@
-export const AGENT_IDS = ["cursor", "grok", "opencode", "claude", "codex"] as const;
+export const AGENT_IDS = ["cursor", "grok", "opencode", "claude", "codex", "dsh"] as const;
 
 export type AgentId = (typeof AGENT_IDS)[number];
 
@@ -16,6 +16,7 @@ export const AGENT_CHOICES: readonly AgentChoice[] = [
   { id: "opencode", label: "OpenCode", defaultCommand: "opencode", fixedArgs: "acp" },
   { id: "claude", label: "Claude", defaultCommand: "claude-agent-acp", fixedArgs: "" },
   { id: "codex", label: "Codex", defaultCommand: "codex-acp", fixedArgs: "" },
+  { id: "dsh", label: "DSH (DeepSeek Harness)", defaultCommand: "dsh", fixedArgs: "--profile acp" },
 ];
 
 export function isAgentId(value: unknown): value is AgentId {
@@ -37,11 +38,12 @@ function commandBasename(command: string): string {
 /**
  * Old configs only stored `cursorBin`.
  * An empty command selects grok build. `grok` stays grok build.
- * `agent` and `cursor-agent` select Cursor. Any other path selects Cursor and keeps that path.
+ * `dsh` selects DSH. `agent` and `cursor-agent` select Cursor. Any other path selects Cursor and keeps that path.
  */
 export function migrateAgentId(command: string): AgentId {
   const base = commandBasename(command);
   if (!base || base === "grok") return "grok";
+  if (base === "dsh") return "dsh";
   if (base === "agent" || base === "cursor-agent") return "cursor";
   return "cursor";
 }

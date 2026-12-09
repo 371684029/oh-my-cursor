@@ -15,14 +15,27 @@ function normalizeHostname(hostHeader: string): string {
   return colon !== -1 ? trimmed.slice(0, colon) : trimmed;
 }
 
+const AISTUDIO_PREVIEW_HOST_RE = /^ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i;
+
 function extraAllowedHosts(): Set<string> {
   const raw = process.env.OH_MY_CURSOR_ALLOWED_HOSTS ?? "";
-  return new Set(
+  const hosts = new Set(
     raw
       .split(/[\s,]+/)
       .map((item) => normalizeHostname(item))
       .filter(Boolean),
   );
+  const appUrl = (process.env.APP_URL ?? "").trim();
+  if (appUrl) {
+    try {
+      const parsed = new URL(appUrl);
+      const hostname = normalizeHostname(parsed.host);
+      if (hostname) hosts.add(hostname);
+    } catch {
+      // Ignore malformed APP_URL values.
+    }
+  }
+  return hosts;
 }
 
 function firstHeaderValue(value: string | string[] | undefined): string {
@@ -39,8 +52,10 @@ export function isAllowedHost(req: Pick<IncomingMessage, "headers">): boolean {
   const host = firstHeaderValue(req.headers.host);
   if (!host) return false;
   if (isLoopbackHost(host)) return true;
+  const hostname = normalizeHostname(host);
+  if (AISTUDIO_PREVIEW_HOST_RE.test(hostname)) return true;
   // Client-supplied X-Forwarded-* is not a proxy. Preview hosts go in OH_MY_CURSOR_ALLOWED_HOSTS.
-  return extraAllowedHosts().has(normalizeHostname(host));
+  return extraAllowedHosts().has(hostname);
 }
 
 export function isAllowedOrigin(req: Pick<IncomingMessage, "headers">): boolean {

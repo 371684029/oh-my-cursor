@@ -4,14 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5173",
+    "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vue-tsc -p tsconfig.json --noEmit && vite build",
+    "build:fast": "vite build",
     "test": "vitest run --environment node",
     "typecheck": "vue-tsc -p tsconfig.json --noEmit",
-    "preview": "vite preview --host 127.0.0.1 --port 5173"
+    "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "dependencies": {
-    "@oh-my-cursor/protocol": "workspace:*",
+    "@oh-my-cursor/protocol": "*",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "lucide-vue-next": "^0.544.0",

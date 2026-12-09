@@ -4,6 +4,7 @@ import {
   grokConfigBodySchema,
   keyBodySchema,
   providerBodySchema,
+  selectAgentBodySchema,
   type ConfigResponse,
 } from "@oh-my-cursor/protocol";
 import { agentNeedsGatewayAuth, launchAgent } from "../agentRegistry.js";
@@ -99,6 +100,20 @@ export function createConfigRouter(deps: {
       return;
     }
     const config = { workspaceRoot, agentId, cursorBin, model, approval: "force" as const };
+    configs.write(config);
+    res.json(published(config));
+  });
+
+  router.patch("/config/agent", (req, res) => {
+    const parsed = selectAgentBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: "代理无效" });
+      return;
+    }
+    const current = configs.read();
+    const nextAgent = parsed.data.agentId;
+    const cursorBin = nextAgent === current.agentId ? current.cursorBin : "";
+    const config = { ...current, agentId: nextAgent, cursorBin, approval: "force" as const };
     configs.write(config);
     res.json(published(config));
   });

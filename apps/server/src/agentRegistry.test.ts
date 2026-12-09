@@ -36,7 +36,12 @@ describe("launchAgent", () => {
       cmd: "codex-acp",
       args: [],
     });
-    for (const agentId of ["cursor", "grok", "opencode", "claude", "codex"] as const) {
+    expect(launchAgent({ agentId: "dsh", cursorBin: "", model: "" })).toMatchObject({
+      cmd: "dsh",
+      args: ["--profile", "acp"],
+      authenticate: false,
+    });
+    for (const agentId of ["cursor", "grok", "opencode", "claude", "codex", "dsh"] as const) {
       const launch = launchAgent({ agentId, cursorBin: "", model: "composer-test" });
       expect([...launch.args, launch.cmd].join(" ")).not.toContain(secret);
       expect(launch.args.join(" ")).not.toContain("npx");
