@@ -194,10 +194,16 @@ async function remove(id: string, event: Event): Promise<void> {
         <i class="dot" :class="{ live: store.connectionLive }" />
         {{ store.connection }}
       </span>
-      <button type="button" class="ghost" data-testid="open-settings" @click="store.settingsOpen = true">
+      <router-link
+        class="ghost"
+        :class="{ 'nav-active': route.path.startsWith('/settings') }"
+        to="/settings"
+        data-testid="open-settings"
+        @click="emit('close')"
+      >
         <Settings :size="14" aria-hidden="true" />
         设置
-      </button>
+      </router-link>
     </div>
   </aside>
 </template>

@@ -4,7 +4,6 @@ import { useRoute } from "vue-router";
 import { ArrowLeft, GitCompare, ListChecks, PanelLeft, ScrollText, Search, Terminal } from "lucide-vue-next";
 import CommandPalette from "./components/CommandPalette.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
-import SettingsDialog from "./components/SettingsDialog.vue";
 import { useSessionStore } from "./stores/session";
 
 const SIDEBAR_COLLAPSE_KEY = "oh-my-cursor-sidebar-collapsed";
@@ -23,6 +22,7 @@ const isDiff = computed(() => route.path.startsWith("/diff"));
 const isGrok = computed(() => route.path.startsWith("/grok-config"));
 const isPlans = computed(() => route.path.startsWith("/plans"));
 const isTerminal = computed(() => route.path.startsWith("/terminal"));
+const isSettings = computed(() => route.path.startsWith("/settings"));
 
 const pageTitle = computed(() => {
   if (isGrok.value) return "grok 配置";
@@ -30,6 +30,7 @@ const pageTitle = computed(() => {
   if (isDiff.value) return "Diff";
   if (isPlans.value) return "计划";
   if (isTerminal.value) return "终端";
+  if (isSettings.value) return "设置";
   return "";
 });
 
@@ -219,6 +220,5 @@ function onTitleKeydown(event: KeyboardEvent): void {
       @close="paletteOpen = false"
       @toggle-sidebar="toggleSidebar()"
     />
-    <SettingsDialog v-if="store.settingsOpen" @close="store.settingsOpen = false" />
   </div>
 </template>

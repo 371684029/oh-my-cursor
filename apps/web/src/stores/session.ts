@@ -46,7 +46,6 @@ export const useSessionStore = defineStore("session", () => {
   const title = ref("未命名");
   const health = ref<HealthResponse | null>(null);
   const config = ref<ConfigResponse | null>(null);
-  const settingsOpen = ref(false);
   const mode = ref<ChatMode>("agent");
   const pending = ref<AttachmentMeta[]>([]);
   const sessions = ref<SessionSummary[]>([]);
@@ -363,7 +362,6 @@ export const useSessionStore = defineStore("session", () => {
     title,
     health,
     config,
-    settingsOpen,
     mode,
     pending,
     sessions,

@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { AGENT_CHOICES, agentNeedsGatewayAuth, type AgentId, type ProviderApiBackend } from "@oh-my-cursor/protocol";
 import { ApiError, getProvider, putProvider } from "../api";
 import { readRecentModels, rememberModel } from "../recentModels";
 import { useSessionStore } from "../stores/session";
 
-const emit = defineEmits<{ close: [] }>();
 const store = useSessionStore();
-const workspaceRoot = ref(store.config?.workspaceRoot ?? "");
-const agentId = ref<AgentId>(store.config?.agentId ?? "grok");
-const cursorBin = ref(store.config?.cursorBin ?? "");
-const model = ref(store.config?.model ?? "");
+const workspaceRoot = ref("");
+const agentId = ref<AgentId>("grok");
+const cursorBin = ref("");
+const model = ref("");
 const token = ref("");
 const error = ref("");
+const notice = ref("");
 const recentModels = ref(readRecentModels());
+const hydrated = ref(false);
 
 const providerEnabled = ref(false);
 const providerBaseUrl = ref("");
@@ -29,12 +30,33 @@ const backends: Array<{ id: ProviderApiBackend; label: string }> = [
   { id: "responses", label: "OpenAI Responses" },
 ];
 
+const choice = computed(() => AGENT_CHOICES.find((item) => item.id === agentId.value) ?? AGENT_CHOICES[1]);
+const needsGateway = computed(() => agentNeedsGatewayAuth(agentId.value));
+const launchLine = computed(() => {
+  const command = cursorBin.value.trim() || choice.value?.defaultCommand || "";
+  const args = choice.value?.fixedArgs ?? "";
+  return args ? `${command} ${args}` : command;
+});
+
 function splitKeys(raw: string): string[] {
   return raw
     .split(/[\s,]+/)
     .map((item) => item.trim())
     .filter(Boolean);
 }
+
+watch(
+  () => store.config,
+  (config) => {
+    if (!config || hydrated.value) return;
+    workspaceRoot.value = config.workspaceRoot;
+    agentId.value = config.agentId;
+    cursorBin.value = config.cursorBin;
+    model.value = config.model;
+    hydrated.value = true;
+  },
+  { immediate: true },
+);
 
 async function loadProvider(): Promise<void> {
   const provider = await getProvider();
@@ -60,6 +82,7 @@ async function addKeys(): Promise<void> {
 
 async function save(): Promise<void> {
   error.value = "";
+  notice.value = "";
   try {
     if (token.value.trim()) await addKeys();
     await store.saveConfig({
@@ -80,7 +103,7 @@ async function save(): Promise<void> {
     providerToken.value = "";
     await loadProvider();
     await store.refresh();
-    emit("close");
+    notice.value = "已保存";
   } catch (caught) {
     error.value = caught instanceof ApiError ? caught.message : "保存失败";
   }
@@ -88,6 +111,7 @@ async function save(): Promise<void> {
 
 async function add(): Promise<void> {
   error.value = "";
+  notice.value = "";
   if (!token.value.trim()) return;
   try {
     await addKeys();
@@ -98,6 +122,7 @@ async function add(): Promise<void> {
 
 async function remove(id: string): Promise<void> {
   error.value = "";
+  notice.value = "";
   try {
     await store.deleteKey(id);
   } catch (caught) {
@@ -107,14 +132,47 @@ async function remove(id: string): Promise<void> {
 </script>
 
 <template>
-  <div class="backdrop" @click.self="emit('close')">
-    <form class="dialog" @submit.prevent="save">
-      <h2>设置</h2>
+  <form class="page" data-testid="settings-page" @submit.prevent="save">
+    <div class="sheet">
+      <header class="head">
+        <h1>设置</h1>
+        <p class="note">选择执行这次对话的代理、仓库路径和密钥。</p>
+      </header>
 
-      <div class="keys">
+      <section class="section">
+        <h2>代理</h2>
+        <label for="agent">代理</label>
+        <select id="agent" v-model="agentId" data-testid="settings-agent">
+          <option v-for="item in AGENT_CHOICES" :key="item.id" :value="item.id">{{ item.label }}</option>
+        </select>
+        <p v-if="!needsGateway" class="note">这个代理使用它自己的登录，网关不会把下面的密钥注入它。</p>
+        <label for="cursor-bin">命令</label>
+        <input
+          id="cursor-bin"
+          v-model="cursorBin"
+          autocomplete="off"
+          data-testid="settings-command"
+          :placeholder="choice?.defaultCommand"
+        />
+        <p class="note">留空则使用该代理的默认命令。启动为 <code>{{ launchLine }}</code></p>
+        <label for="model">对话模型名</label>
+        <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" placeholder="第三方一般为 oh-my-cursor-gateway" />
+        <datalist id="recent-models-settings">
+          <option v-for="name in recentModels" :key="name" :value="name" />
+        </datalist>
+      </section>
+
+      <section class="section">
+        <h2>仓库路径</h2>
+        <label for="workspace">本机仓库根目录</label>
+        <input id="workspace" v-model="workspaceRoot" autocomplete="off" data-testid="settings-workspace" />
+      </section>
+
+      <section class="section">
+        <h2>密钥</h2>
         <div class="keys-head">
-          <label for="cursor-key">CURSOR_API_KEY（可选）</label>
-          <span class="note">官方密钥；可与第三方同时保留</span>
+          <label for="cursor-key">CURSOR_API_KEY</label>
+          <span class="note">{{ needsGateway ? "官方密钥；可与第三方同时保留" : "Cursor 与 grok build 才会读取" }}</span>
         </div>
         <p v-if="(store.config?.keys.length ?? 0) === 0" class="note">还没有配置</p>
         <ul v-else>
@@ -135,15 +193,16 @@ async function remove(id: string): Promise<void> {
           />
           <button type="button" class="ghost" :disabled="token.trim().length === 0" @click="add">添加</button>
         </div>
-      </div>
+      </section>
 
       <section class="section">
+        <h2>第三方推理</h2>
         <label class="check">
           <input v-model="providerEnabled" type="checkbox" />
           使用第三方推理
         </label>
         <p class="note">保存后会<strong>自动写入</strong>本机 <code>~/.grok/config.toml</code> 的 oh-my-cursor 标记段（密钥仅走环境变量，不进文件）。</p>
-        <a class="link" href="/grok-config" target="_blank" rel="noopener noreferrer" @click="emit('close')">打开 grok 配置页编辑完整 toml →</a>
+        <router-link class="link" to="/grok-config">打开 grok 配置页编辑完整 toml →</router-link>
         <template v-if="providerEnabled">
           <label for="provider-base">接口地址</label>
           <input id="provider-base" v-model="providerBaseUrl" placeholder="https://api.example.com/v1" autocomplete="off" />
@@ -168,71 +227,59 @@ async function remove(id: string): Promise<void> {
         </template>
       </section>
 
-      <label for="agent">代理</label>
-      <select id="agent" v-model="agentId">
-        <option v-for="item in AGENT_CHOICES" :key="item.id" :value="item.id">{{ item.label }}</option>
-      </select>
-      <p v-if="!agentNeedsGatewayAuth(agentId)" class="note">这个代理使用它自己的登录，不读取上面的密钥。</p>
-      <label for="workspace">仓库路径</label>
-      <input id="workspace" v-model="workspaceRoot" autocomplete="off" />
-      <label for="cursor-bin">命令</label>
-      <input
-        id="cursor-bin"
-        v-model="cursorBin"
-        autocomplete="off"
-        :placeholder="AGENT_CHOICES.find((item) => item.id === agentId)?.defaultCommand"
-      />
-      <p class="note">留空则使用该代理的默认命令。参数由协议注册表固定。</p>
-      <label for="model">对话模型名（第三方一般为 oh-my-cursor-gateway）</label>
-      <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" />
-      <datalist id="recent-models-settings">
-        <option v-for="name in recentModels" :key="name" :value="name" />
-      </datalist>
-
+      <p v-if="notice" class="ok" data-testid="settings-notice">{{ notice }}</p>
       <p v-if="error" class="form-error">{{ error }}</p>
-      <div class="row">
-        <button type="button" class="ghost" @click="emit('close')">取消</button>
-        <button type="submit" class="send">保存</button>
+      <div class="actions">
+        <button type="submit" class="send" data-testid="settings-save">保存</button>
       </div>
-    </form>
-  </div>
+    </div>
+  </form>
 </template>
 
 <style scoped>
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  background: rgba(0, 0, 0, 0.58);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
+.page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
-.dialog {
-  width: min(520px, 100%);
-  max-height: min(90vh, 760px);
-  overflow: auto;
-  background: var(--bg-elevated);
-  border: 1px solid var(--bg-divider-strong);
-  border-radius: 12px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
-  padding: 22px 22px 18px;
+.sheet {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 28px 24px 48px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 22px;
+}
+
+.head h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 h2 {
-  margin: 0 0 6px;
-  font-size: 16px;
+  margin: 0;
+  font-size: 14px;
   font-weight: 600;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 18px;
+  border-top: 1px solid var(--bg-divider);
 }
 
 label,
 .note {
   color: var(--text-secondary);
+}
+
+.note {
+  margin: 0;
+  line-height: 1.5;
 }
 
 input,
@@ -243,15 +290,6 @@ select {
   border-radius: 8px;
   padding: 8px 10px;
   color: var(--text);
-}
-
-.section {
-  padding: 10px 0;
-  border-top: 1px solid var(--bg-divider);
-  border-bottom: 1px solid var(--bg-divider);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .check {
@@ -281,12 +319,6 @@ select {
 
 .link:hover {
   text-decoration: underline;
-}
-
-.keys {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .keys-head,
@@ -325,11 +357,14 @@ ul {
   color: #d98a8a;
 }
 
-.row {
+.ok {
+  margin: 0;
+  color: #7fc99a;
+}
+
+.actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 8px;
 }
 
 code {

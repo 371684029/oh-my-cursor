@@ -6,14 +6,16 @@ export interface AgentChoice {
   id: AgentId;
   label: string;
   defaultCommand: string;
+  /** Arguments the registry always appends. Shown on the settings page; launch still uses the server registry. */
+  fixedArgs: string;
 }
 
 export const AGENT_CHOICES: readonly AgentChoice[] = [
-  { id: "cursor", label: "Cursor", defaultCommand: "agent" },
-  { id: "grok", label: "grok build", defaultCommand: "grok" },
-  { id: "opencode", label: "OpenCode", defaultCommand: "opencode" },
-  { id: "claude", label: "Claude", defaultCommand: "claude-agent-acp" },
-  { id: "codex", label: "Codex", defaultCommand: "codex-acp" },
+  { id: "cursor", label: "Cursor", defaultCommand: "agent", fixedArgs: "acp" },
+  { id: "grok", label: "grok build", defaultCommand: "grok", fixedArgs: "agent --always-approve [--model 模型名] stdio" },
+  { id: "opencode", label: "OpenCode", defaultCommand: "opencode", fixedArgs: "acp" },
+  { id: "claude", label: "Claude", defaultCommand: "claude-agent-acp", fixedArgs: "" },
+  { id: "codex", label: "Codex", defaultCommand: "codex-acp", fixedArgs: "" },
 ];
 
 export function isAgentId(value: unknown): value is AgentId {

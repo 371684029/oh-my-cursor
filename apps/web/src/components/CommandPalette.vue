@@ -118,11 +118,9 @@ const allItems = computed<PaletteItem[]>(() => {
       id: "act-settings",
       group: "操作",
       label: "打开设置",
-      hint: "密钥、仓库路径与模型",
+      hint: "代理、密钥与仓库路径",
       icon: "settings",
-      run: () => {
-        store.settingsOpen = true;
-      },
+      run: () => router.push("/settings"),
     },
   ];
 
