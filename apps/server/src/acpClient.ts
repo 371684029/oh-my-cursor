@@ -2,8 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { ChatMode } from "@oh-my-cursor/protocol";
-import { fileChangeFromTool, type FileDiff } from "@oh-my-cursor/protocol";
-import { parseUsage, type TokenUsage } from "@oh-my-cursor/protocol";
+import { parseUsage, type FileDiff, type TokenUsage } from "@oh-my-cursor/protocol";
+import { noteToolCall, type ToolTrack } from "./acpFiles.js";
 import type { AgentLaunch } from "./agentRegistry.js";
 import { terminateProcess, type SpawnFn } from "./runner.js";
 
@@ -18,7 +18,7 @@ const TOOL_LABELS: Record<string, string> = {
 export type AcpEffect =
   | { type: "delta"; text: string }
   | { type: "tool-started"; toolCallId: string; name: string; args: unknown }
-  | { type: "tool-finished"; toolCallId: string; name: string; result: unknown; file?: FileDiff }
+  | { type: "tool-finished"; toolCallId: string; name: string; result: unknown; files: FileDiff[] }
   | { type: "usage"; usage: TokenUsage }
   | { type: "mode"; modeId: string }
   | { type: "plan"; body: string };
@@ -182,7 +182,7 @@ export async function openAcpAgent(options: {
   }
 
   let cancelRequested = false;
-  const knownTools = new Set<string>();
+  const knownTools = new Map<string, ToolTrack>();
 
   const handle: AcpHandle = {
     child,
@@ -267,7 +267,7 @@ export async function openAcpAgent(options: {
 function emitUpdate(
   update: acp.SessionUpdate,
   onEffect: (effect: AcpEffect) => void,
-  knownTools: Set<string>,
+  knownTools: Map<string, ToolTrack>,
 ): boolean {
   if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update.content.text) {
     onEffect({ type: "delta", text: update.content.text });
@@ -282,45 +282,26 @@ function emitUpdate(
     onEffect({ type: "plan", body: planBody(update.entries) });
     return false;
   }
-  if (update.sessionUpdate === "tool_call") {
-    const name = toolName(update.name, update.title);
-    if (!knownTools.has(update.toolCallId)) {
-      knownTools.add(update.toolCallId);
-      onEffect({ type: "tool-started", toolCallId: update.toolCallId, name, args: update.rawInput ?? {} });
+  if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+    const noted = noteToolCall(knownTools, update);
+    if (noted.started) {
+      onEffect({
+        type: "tool-started",
+        toolCallId: update.toolCallId,
+        name: toolName(noted.started.name, noted.started.title),
+        args: noted.started.args,
+      });
     }
-    if (update.status === "completed" || update.status === "failed") {
-      finishTool(update.toolCallId, update.name, name, update.rawInput, update.rawOutput, onEffect);
-    }
-    return true;
-  }
-  if (update.sessionUpdate === "tool_call_update") {
-    const name = toolName(update.name, update.title);
-    if (!knownTools.has(update.toolCallId)) {
-      knownTools.add(update.toolCallId);
-      onEffect({ type: "tool-started", toolCallId: update.toolCallId, name, args: update.rawInput ?? {} });
-    }
-    if (update.status === "completed" || update.status === "failed") {
-      finishTool(update.toolCallId, update.name, name, update.rawInput, update.rawOutput, onEffect);
+    if (noted.finished) {
+      onEffect({
+        type: "tool-finished",
+        toolCallId: update.toolCallId,
+        name: toolName(noted.finished.name, noted.finished.title),
+        result: noted.finished.result,
+        files: noted.finished.files,
+      });
     }
     return true;
   }
   return false;
-}
-
-function finishTool(
-  toolCallId: string,
-  rawName: string | null | undefined,
-  label: string,
-  args: unknown,
-  result: unknown,
-  onEffect: (effect: AcpEffect) => void,
-): void {
-  const file = rawName ? fileChangeFromTool(rawName, args, result) : undefined;
-  onEffect({
-    type: "tool-finished",
-    toolCallId,
-    name: label,
-    result: result ?? {},
-    file,
-  });
 }

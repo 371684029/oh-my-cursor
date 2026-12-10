@@ -148,6 +148,17 @@ function formatDate(iso: string | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+function loginHint(item: QuotaProviderSnapshot): string {
+  const login = item.login;
+  if (!login || login.status === "none") return "";
+  const when = login.expiresAt ? formatDate(login.expiresAt) : "";
+  const dated = Boolean(when && when !== "无到期日");
+  if (login.status === "expired") return dated ? `登录已于 ${when} 过期` : "登录已过期";
+  if (login.renewal === "manual") return dated ? `有效至 ${when} · 不能自动续期` : "已登录 · 不能自动续期";
+  if (login.renewal === "auto") return dated ? `有效至 ${when} · 自动续期` : "已登录 · 自动续期";
+  return dated ? `有效至 ${when}` : "已登录";
+}
+
 function bucketPercent(part: number, total: number): string {
   if (total <= 0 || part <= 0) return "0%";
   return `${Math.max(2, Math.round((part / total) * 100))}%`;
@@ -515,6 +526,7 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
                     {{ item.accountCount }} 个账号
                   </span>
                 </div>
+                <div v-if="loginHint(item)" class="login-line" :data-testid="`login-hint-${item.id}`">{{ loginHint(item) }}</div>
               </div>
             </div>
 
@@ -1403,6 +1415,16 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+.login-line {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .status-line {

@@ -42,8 +42,9 @@ export const QUOTA_GUIDE_STEPS: QuotaGuideStep[] = [
     title: "在 Jet Hub 里登录平台",
     done: "回到本页点「刷新同步」后，右上角变成「已读到余额」",
     body: [
-      "在 Jet Hub 里至少登录一个要领积分的平台，例如 CodeBuddy。账号密码只填在插件那一页。",
+      "在 Jet Hub 里至少登录一个要领积分的平台，例如 CodeBuddy。账号密码只填在插件那一页。登录一次即可，不用每次领取都再登。",
       "本页不向你要密码，也不保存令牌。还没登录的平台会显示「未接入」，不算进「今日可领」。",
+      "每一行会写出插件记下的到期时间：还有效、已过期，或这个平台不能自动续期。插件没记下时间时，不会编一个天数。",
     ],
   },
   {
@@ -71,4 +72,7 @@ export const QUOTA_GUIDE_TERMS: QuotaGuideTerm[] = [
   { word: "今日可领", meaning: "已经读到账号，可以点这一行的「领取」。" },
   { word: "连不上本机 DSH", meaning: "DSH 网页没开，或端口不是 8123（也不是你设的 DSH_PORT）。这一次没有记成已领。" },
   { word: "交给插件", meaning: "只出现在需要验证码的 ZCode。点它会把这一次交给插件，插件可能打开浏览器。" },
+  { word: "自动续期", meaning: "到期时间来自 Jet Hub 的 state.json，只读 expiresAt。写着自动续期的，不用每次领取都再登录。" },
+  { word: "不能自动续期", meaning: "到期后要回 Jet Hub 重新登录。ZCode 属于这一类。" },
+  { word: "登录已过期", meaning: "这一行写「登录已于某日过期」时，到 Jet Hub 重新登录。" },
 ];

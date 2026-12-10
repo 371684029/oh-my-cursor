@@ -274,4 +274,65 @@ describe("Quotas & DSH ACP bridge API", () => {
     const config = (await switched.json()) as { agentId: string };
     expect(config.agentId).toBe("dsh");
   });
+
+  it("reads login expiry from state.json accounts without returning secrets", async () => {
+    const port = await boot();
+    const jetHubDir = path.join(dshHome, "jet-hub");
+    fs.mkdirSync(jetHubDir, { recursive: true });
+    const secret = "credential-ref-must-not-leak";
+    const future = Date.now() + 5 * 86_400_000;
+    const past = Date.now() - 86_400_000;
+    fs.writeFileSync(
+      path.join(jetHubDir, "state.json"),
+      JSON.stringify({
+        accounts: [
+          {
+            id: "buddy-1",
+            provider: "buddy",
+            enabled: true,
+            refreshable: true,
+            expiresAt: String(future),
+            credentialRef: secret,
+            accessToken: secret,
+          },
+          {
+            id: "buddy-disabled",
+            provider: "buddy",
+            enabled: false,
+            expiresAt: past,
+            credentialRef: secret,
+          },
+          {
+            id: "zcode-1",
+            provider: "zcode",
+            enabled: true,
+            refreshable: false,
+            expiresAt: future,
+            cookie: secret,
+          },
+          {
+            id: "workbuddy-1",
+            provider: "workbuddy",
+            enabled: true,
+            refreshable: true,
+            expiresAt: past,
+          },
+        ],
+      }),
+    );
+
+    const rawText = await fetch(`http://127.0.0.1:${port}/api/quotas`).then((res) => res.text());
+    expect(rawText).not.toContain(secret);
+    const overview = JSON.parse(rawText) as QuotasOverviewResponse;
+    const buddy = overview.providers.find((item) => item.id === "buddy");
+    expect(buddy?.accountCount).toBe(1);
+    expect(buddy?.login).toMatchObject({ status: "active", renewal: "auto" });
+    expect(buddy?.login.expiresAt).toBe(new Date(future).toISOString());
+    const zcode = overview.providers.find((item) => item.id === "zcode");
+    expect(zcode?.login).toMatchObject({ status: "active", renewal: "manual" });
+    const workbuddy = overview.providers.find((item) => item.id === "workbuddy");
+    expect(workbuddy?.login.status).toBe("expired");
+    expect(workbuddy?.login.renewal).toBe("auto");
+    expect(overview.providers.find((item) => item.id === "codearts")?.login.status).toBe("none");
+  });
 });

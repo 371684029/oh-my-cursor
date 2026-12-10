@@ -13,6 +13,8 @@ import {
   type QuotaClaimItemResult,
   type QuotaClaimResponse,
   type QuotaConnectionSource,
+  type QuotaLoginRenewal,
+  type QuotaLoginState,
   type QuotaProviderDescriptor,
   type QuotaProviderPrefs,
   type QuotaProviderSnapshot,
@@ -51,6 +53,9 @@ interface DshBridgeProviderData {
   lastMessage?: string;
   windowDays?: number | null;
   imminentDays?: number | null;
+  loginKnown?: boolean;
+  loginExpiresAt?: string | null;
+  refreshable?: boolean;
 }
 
 interface DshBridgeSnapshot {
@@ -288,8 +293,62 @@ export function readDshBridgeSnapshot(dshHomeInput?: string): DshBridgeSnapshot 
   }
 
   if (applyBalanceReadings(dshHome, providers)) foundAnyValidFile = true;
+  applyAccountLogins(dshHome, providers);
 
   return { connected: foundAnyValidFile, dshHome, providers };
+}
+
+function expiresToIso(value: unknown): string | undefined {
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) return toIsoDate(Number(value.trim()));
+  return toIsoDate(value);
+}
+
+function applyAccountLogins(dshHome: string, providers: Map<string, DshBridgeProviderData>): void {
+  const filePath = resolveInside(dshHome, "jet-hub", "state.json");
+  if (!filePath) return;
+  const parsed = readJsonSafe(filePath);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  const accounts = (parsed as Record<string, unknown>).accounts;
+  if (!Array.isArray(accounts)) return;
+
+  const grouped = new Map<string, { count: number; expiresAt?: string; sawRefreshable: boolean; refreshable: boolean }>();
+  for (const raw of accounts) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const entry = raw as Record<string, unknown>;
+    if (entry.enabled === false) continue;
+    const id = canonicalProviderId(typeof entry.provider === "string" ? entry.provider : "");
+    if (!getQuotaProvider(id)) continue;
+    const slot = grouped.get(id) ?? { count: 0, sawRefreshable: false, refreshable: false };
+    slot.count += 1;
+    if (typeof entry.refreshable === "boolean") {
+      slot.sawRefreshable = true;
+      slot.refreshable = slot.refreshable || entry.refreshable;
+    }
+    const expiresAt = expiresToIso(entry.expiresAt);
+    if (expiresAt && (!slot.expiresAt || expiresAt < slot.expiresAt)) slot.expiresAt = expiresAt;
+    grouped.set(id, slot);
+  }
+
+  for (const [id, slot] of grouped) {
+    const existing = providers.get(id) ?? { accountCount: 0, packages: [] };
+    if (existing.accountCount === 0) existing.accountCount = slot.count;
+    existing.loginKnown = true;
+    existing.loginExpiresAt = slot.expiresAt ?? null;
+    if (slot.sawRefreshable) existing.refreshable = slot.refreshable;
+    providers.set(id, existing);
+  }
+}
+
+function loginFor(desc: QuotaProviderDescriptor, bridgeData: DshBridgeProviderData | undefined, nowMs: number): QuotaLoginState {
+  const hasAccount = Boolean(bridgeData && (bridgeData.accountCount > 0 || bridgeData.packages.length > 0));
+  if (!hasAccount && bridgeData?.loginKnown !== true) {
+    return { status: "none", expiresAt: null, renewal: "unknown" };
+  }
+  const expiresAt = bridgeData?.loginExpiresAt ?? null;
+  const expired = Boolean(expiresAt && Date.parse(expiresAt) <= nowMs);
+  const renewal: QuotaLoginRenewal =
+    desc.id === "zcode" ? "manual" : bridgeData?.refreshable === true ? "auto" : bridgeData?.refreshable === false ? "manual" : "unknown";
+  return { status: expired ? "expired" : "active", expiresAt, renewal };
 }
 
 export interface QuotaService {
@@ -493,6 +552,7 @@ export function createQuotaService(deps: {
       }
 
       const checkin = computeCheckin(desc, prefs, bridgeData, saved, nowMs);
+      const login = loginFor(desc, bridgeData, nowMs);
 
       providers.push({
         id: desc.id,
@@ -508,6 +568,7 @@ export function createQuotaService(deps: {
         capabilities: desc.capabilities,
         buckets,
         checkin,
+        login,
         prefs,
         claimUrl: desc.claimUrl,
         note: desc.note,

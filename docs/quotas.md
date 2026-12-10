@@ -52,13 +52,22 @@ ZCode 需要浏览器验证码。一键领取全部会跳过它。单独点「�
 
 同一平台若同时出现在实时余额里，以 `balance-readings.json` 的账号和余额为准。令牌、Cookie、密钥即使出现在这些文件里也会丢掉，不会进页面、接口或日志。
 
-账号池还可能在 `jet-hub/state.json`，用量流水在 `jet-hub/token-ledger.json`。额度页不展示用量流水。
+账号池在 `jet-hub/state.json` 的 `accounts` 数组里。额度页只读每条账号的 `provider`、`enabled`、`expiresAt`、`refreshable`，用来显示登录是否还有效。`credentialRef`、令牌、Cookie 不读取、不返回。用量流水在 `jet-hub/token-ledger.json`，额度页不展示。
 
 没有这些文件时，页面仍列出内置平台目录，状态是「目录里没有快照」。没有账号的每日签到平台显示「未接入」。
 
 Cursor、grok build、OpenCode、Claude、Codex 这几行是本应用自己的 ACP 代理。「已安装」只表示本机能找到对应命令，不表示读过它们的账单。
 
 名为 DSH 的那一行如果出现积分，是把快照里各平台积分加在一起，不是 DSH 产品自己的账单。
+
+## 登录还有效吗
+
+登录在 Jet Hub 里做一次。领取时不再要密码。到期时间用插件写在账号上的 `expiresAt`，这是平台自己的时间，不是本应用写死的天数。
+
+- `refreshable` 为 true：这一行写「有效至某日 · 自动续期」。WorkBuddy、CodeBuddy 属于这一类。
+- 平台是 ZCode，或 `refreshable` 为 false：写「不能自动续期」。
+- `expiresAt` 早于现在：写「登录已于某日过期」。
+- 有账号但没有 `expiresAt`：写「已登录」，不编一个有效天数。
 
 ## 本页不会做的事
 

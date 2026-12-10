@@ -39,6 +39,9 @@ describe("file diffs", () => {
       { success: { path: "old.txt", diffString: "@@ -1 +0,0 @@\n-过期内容\n" } },
     );
     expect(removed).toMatchObject({ op: "delete", added: 0, removed: 1 });
+    const renamed = fileChangeFromTool("StrReplace", { path: "notes.txt", old_string: "第一行", new_string: "改过的第一行" }, {});
+    expect(renamed?.op).toBe("modify");
+    expect(fileChangeFromTool("shell", { path: "notes.txt", old_string: "a", new_string: "b" }, {})).toBeUndefined();
   });
 
   it("parses git diff output into file entries", () => {

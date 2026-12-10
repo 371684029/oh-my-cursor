@@ -333,18 +333,18 @@ export class SessionRunner {
         { kind: "tool", summary: effect.name, raw: { result: effect.result } },
         { immediate: true },
       );
-      if (effect.file) {
+      for (const file of effect.files) {
         const hidden = this.deps.secrets();
         this.pushEvent(
           session,
           {
             type: "file.changed",
-            path: redact(effect.file.path, hidden),
-            op: effect.file.op,
-            added: effect.file.added,
-            removed: effect.file.removed,
-            lines: effect.file.lines.map((item) => ({ ...item, text: redact(item.text, hidden) })),
-            truncated: effect.file.truncated,
+            path: redact(file.path, hidden),
+            op: file.op,
+            added: file.added,
+            removed: file.removed,
+            lines: file.lines.map((item) => ({ ...item, text: redact(item.text, hidden) })),
+            truncated: file.truncated,
           },
           undefined,
           { immediate: true },

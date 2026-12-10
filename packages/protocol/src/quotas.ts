@@ -4,6 +4,8 @@ import { AGENT_IDS, type AgentId } from "./agents.js";
 export type QuotaCategory = "acp_agent" | "credit_provider";
 export type QuotaConnectionSource = "dsh_bridge" | "acp_probe" | "manual";
 export type QuotaCheckinStatus = "claimable" | "claimed" | "manual_only" | "unsupported" | "unlinked";
+export type QuotaLoginStatus = "none" | "active" | "expired";
+export type QuotaLoginRenewal = "auto" | "manual" | "unknown";
 export type QuotaUnit = "credits" | "tokens" | "usd";
 
 export interface QuotaCapabilities {
@@ -397,6 +399,13 @@ export interface QuotaCheckinState {
   rewardHint?: string;
 }
 
+export interface QuotaLoginState {
+  status: QuotaLoginStatus;
+  /** ISO time from Jet Hub state.json expiresAt. Null when the plugin did not record one. */
+  expiresAt: string | null;
+  renewal: QuotaLoginRenewal;
+}
+
 export interface QuotaProviderPrefs {
   includeInAutoClaim: boolean;
   permanentLockEnabled: boolean;
@@ -417,6 +426,7 @@ export interface QuotaProviderSnapshot {
   capabilities: QuotaCapabilities;
   buckets: CreditBuckets | null;
   checkin: QuotaCheckinState;
+  login: QuotaLoginState;
   prefs: QuotaProviderPrefs;
   claimUrl?: string;
   note: string;

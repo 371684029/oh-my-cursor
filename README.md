@@ -22,7 +22,7 @@
 
 - **禁止区**：**不做远程访问与公网暴露**（含远程登录/鉴权体系），仅服务本机使用。
 - **冻结区**：**移动端适配、日志模块、多仓库管理**维持现状冻结，不做增量功能扩展。
-- **当前版本（2.0.0）**：**ACP 内核**。内置 Cursor（`agent acp`）、grok build（`grok agent stdio`）、OpenCode（`opencode acp`）、Claude（`claude-agent-acp`）、Codex（`codex-acp`）。详见 [2.0.0 规划](./docs/2.0.0-planning.md)。
+- **当前版本（2.0.0）**：**ACP 内核**。内置 Cursor（`agent acp`）、grok build（`grok agent stdio`）、OpenCode（`opencode acp`）、Claude（`claude-agent-acp`）、Codex（`codex-acp`）、DSH（`dsh --profile acp`）。详见 [2.0.0 规划](./docs/2.0.0-planning.md)。DSH 只负责编码对话，签到见下面的「额度怎么领」。
 - **后续专题探讨**：异步完成通知、仓库规范与可复用工作流模板。
 
 **0.12.0**：顶栏右侧是新对话、日志、Diff、计划、终端和设置。侧栏是图标和软件名。计划页管理计划，终端页可以给同一个仓库开多个终端。
@@ -39,7 +39,7 @@
 
 ## 跑起来
 
-需要 Node.js 20 或更高版本，以及 pnpm。默认代理是 grok build，命令是 `grok`。设置里可以改代理和可执行文件；`CURSOR_CLI_BIN` 仍会在命令留空时覆盖可执行文件。Cursor 需要 CLI 2026.03.11 及以后，才有 `agent acp`。
+需要 Node.js 20 或更高版本，以及 pnpm。默认代理是 grok build，命令是 `grok`。设置里可以改代理和可执行文件。换到另一个代理时，命令框会清空。`CURSOR_CLI_BIN` 只在当前代理是 Cursor、并且命令留空时填上 Cursor 的命令。Cursor 需要 CLI 2026.03.11 及以后，才有 `agent acp`。
 
 ```bash
 pnpm install
@@ -80,7 +80,7 @@ pnpm start
 2. 在 `~/.grok/config.toml` 写入/更新 `# >>> oh-my-cursor begin` 标记段（`oh-my-cursor-gateway`）。
 3. 启动 `grok` 时注入 `OH_MY_CURSOR_PROVIDER_KEY`；模型名建议 `oh-my-cursor-gateway`（保存时自动补全）。
 
-在设置里保存第三方地址/密钥时会 **自动同步** `config.toml` 标记段；设置里的「打开 grok 配置页」会在**新标签**打开 `/grok-config`，编辑完整文件。勾选「设为 grok 默认模型」会写入 `[models] default`。命令行请填 `grok`。
+在设置里保存第三方地址/密钥时会 **自动同步** `config.toml` 标记段；设置里的「打开 grok 配置页」在**当前窗口**打开 `/grok-config`，编辑完整文件。勾选「设为 grok 默认模型」会写入 `[models] default`。命令行请填 `grok`。
 
 也可以放在启动环境里，不要写进仓库或命令参数：
 
@@ -112,7 +112,7 @@ export CURSOR_API_KEYS='key-a,key-b'
 | grok 配置 | `/grok-config` | 编辑 `~/.grok/config.toml` |
 | 计划 | `/plans`、`/plans/:id` | 记录、预览、修改、作废、按此执行 |
 | 终端 | `/terminal` | 在当前仓库里执行命令。点「新终端」可开多个，各自保留输出；一个在跑时另一个仍可输入 |
-| 额度 | `/quotas` | 读 Jet Hub 的余额快照，领取调用本机插件。安装见 [额度与签到](./docs/quotas.md) |
+| 额度 | `/quotas` | 顶栏「额度」。页首就是签到的 5 步。步骤见下方「额度怎么领」 |
 | 设置 | `/settings` | 代理、命令、仓库路径、密钥和第三方推理 |
 
 以后新增的记录或管理页按同一方式做：独立路由、从顶栏进入、列表带会话 id。不要在对话主区域用面板、抽屉或弹层来承载这些记录。
@@ -158,9 +158,47 @@ export CURSOR_API_KEYS='key-a,key-b'
 - `provider.json`：第三方推理的地址和密钥，权限 `0600`
 - `quotas.json`：插件确认领取之后记下的时间，以及永久积分锁定是否勾过。这不是各平台的余额，也不是令牌
 
-## 额度从哪来
+## 额度怎么领
 
-第三方积分不向 DSH 的编码对话要。DSH（`dsh --profile acp`）只跑对话。余额和真正的签到来自它的插件 **Jet Hub**（包名 `dsh-providers-hub`）。先在插件里登录，再由额度页调用本机 `127.0.0.1` 上的 `credits.claimAll`。安装、目录和失败时不会记成已领，见 [额度与签到](./docs/quotas.md)。
+打开应用，点顶栏「额度」。页首是同样的 5 步，命令可以点「复制」。登录只在 Jet Hub 里做，本页不收密码。
+
+DSH（`dsh --profile acp`）只跑编码对话。签到用它的插件 **Jet Hub**，包名 `dsh-providers-hub`。
+
+1. **安装并打开 DSH。** 做完的标志：浏览器能打开 <http://127.0.0.1:8123>。改过端口就在启动本应用前设置 `DSH_PORT`，地址保持 `127.0.0.1`。8326 不是签到端口，打开它不算完成。
+2. **安装插件 Jet Hub。** 两条命令二选一。做完的标志：在 DSH 里能打开「Jet Hub」，或走「设置 → 插件 → Jet Hub」。这个插件没有斜杠命令。
+
+   桌面版：
+
+   ```bash
+   dsh plugin add dsh-providers-hub
+   ```
+
+   已经开着 DSH 网页：
+
+   ```bash
+   dsh plugin --profile web add dsh-providers-hub
+   ```
+
+3. **在 Jet Hub 里登录平台。** 至少登录一个要领积分的平台，例如 CodeBuddy。密码只填在插件那一页，登录一次即可。做完的标志：回到额度页点「刷新同步」，右上角变成「已读到余额」。还没登录的平台显示「未接入」，不算「今日可领」。每一行会写出插件记下的到期时间，例如「有效至 2027-03-01 · 自动续期」或「登录已于某日过期」。插件没记下时间时，页面不会编一个天数。
+4. **对一下数据目录。** 点右上角「快照目录」。留空使用 `DSH_HOME`，没设过就是家里的 `~/.dsh`。余额文件是这个目录下的 `jet-hub/cache/balance-readings.json`。做完的标志：刷新后不再显示「目录里没有快照」。
+5. **再点领取。** 某一行变成「今日可领」后，点该行「领取」，或点「一键领取全部」。一家接一家问插件。做完的标志：那一行变成「今日已领」。DSH 没开、端口不对或插件拒绝时，回执是失败，不会变成「今日已领」。
+
+ZCode 要过验证码，一键领取会跳过。要领它，点那一行的「交给插件」，插件可能会打开浏览器。
+
+页面上这些字：
+
+| 看到 | 意思 |
+|------|------|
+| 目录里没有快照 | 还没读到余额文件。先做完前 3 步，再点「刷新同步」 |
+| 未接入 | Jet Hub 里还没有这个平台的账号 |
+| 今日可领 | 已经读到账号，可以点这一行的「领取」 |
+| 连不上本机 DSH | DSH 网页没开，或端口不是 8123（也不是你设的 `DSH_PORT`）。这一次没有记成已领 |
+| 交给插件 | 只出现在 ZCode。点它把这一次交给插件，插件可能打开浏览器 |
+| 自动续期 | 到期时间来自 Jet Hub 的 `state.json`，只读 `expiresAt`，不读令牌。不用每次领取都再登录 |
+| 不能自动续期 | 到期后要回 Jet Hub 重新登录。ZCode 属于这一类 |
+| 登录已于…过期 | 到 Jet Hub 重新登录 |
+
+更细的接口说明在 [额度与签到](./docs/quotas.md)。
 
 ## 文档
 

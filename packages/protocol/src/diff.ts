@@ -158,8 +158,25 @@ function withCounts(
   };
 }
 
+function toolKindFromName(key: string): "write" | "edit" | "delete" | undefined {
+  const normalized = key.trim().toLowerCase().replace(/[^a-z]/g, "");
+  if (normalized === "writetoolcall" || normalized === "write" || normalized === "createfile") return "write";
+  if (
+    normalized === "edittoolcall" ||
+    normalized === "edit" ||
+    normalized === "strreplace" ||
+    normalized === "searchreplace" ||
+    normalized === "applypatch"
+  ) {
+    return "edit";
+  }
+  if (normalized === "deletetoolcall" || normalized === "delete" || normalized === "deletefile") return "delete";
+  return undefined;
+}
+
 export function fileChangeFromTool(key: string, args: unknown, result: unknown): FileDiff | undefined {
-  if (key !== "writeToolCall" && key !== "editToolCall" && key !== "deleteToolCall") return undefined;
+  const kind = toolKindFromName(key);
+  if (!kind) return undefined;
   const argRecord = asRecord(args);
   const resultRecord = asRecord(result);
   const success = asRecord(resultRecord?.success);
@@ -174,8 +191,8 @@ export function fileChangeFromTool(key: string, args: unknown, result: unknown):
   const added = numberField(success, ["linesAdded", "linesCreated"]);
   const removed = numberField(success, ["linesRemoved", "linesDeleted"]);
   const truncated = lines.length >= MAX_LINES;
-  if (key === "deleteToolCall") return withCounts(pathValue, "delete", lines, added, removed || (lines.length === 0 ? 0 : 0), truncated);
-  if (key === "writeToolCall") {
+  if (kind === "delete") return withCounts(pathValue, "delete", lines, added, removed || (lines.length === 0 ? 0 : 0), truncated);
+  if (kind === "write") {
     const op = lines.some((line) => line.kind === "del") ? "modify" : lines.some((line) => line.kind === "add") ? "create" : "modify";
     return withCounts(pathValue, op, lines, added, removed, truncated);
   }
