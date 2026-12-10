@@ -164,9 +164,11 @@ function extractPackages(entry: Record<string, unknown>, prefix: string): Credit
 }
 
 /**
- * Reads sanitized quota/check-in summary snapshots from a local DSH / Jet Hub directory.
- * Strictly extracts balance, package expiry, account counts, and check-in timestamps;
- * never reads or exposes tokens, cookies, or API secrets.
+ * Reads quota snapshots from the Jet Hub plugin directory (`$DSH_HOME/jet-hub`).
+ * Jet Hub (`dsh-providers-hub`) is a DSH plugin. This function does not spawn `dsh`
+ * and does not call the plugin. It only reads the four JSON names below and keeps
+ * balances, expiry, account counts, and check-in times. Tokens and cookies are ignored.
+ * The plugin's live balance file is `jet-hub/cache/balance-readings.json`, which is not read here.
  */
 export function readDshBridgeSnapshot(dshHomeInput?: string): DshBridgeSnapshot {
   const dshHome = (dshHomeInput ?? "").trim() || defaultDshHome();

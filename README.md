@@ -112,6 +112,7 @@ export CURSOR_API_KEYS='key-a,key-b'
 | grok 配置 | `/grok-config` | 编辑 `~/.grok/config.toml` |
 | 计划 | `/plans`、`/plans/:id` | 记录、预览、修改、作废、按此执行 |
 | 终端 | `/terminal` | 在当前仓库里执行命令。点「新终端」可开多个，各自保留输出；一个在跑时另一个仍可输入 |
+| 额度 | `/quotas` | 读 Jet Hub 插件写在本机的积分快照。不向 DSH 对话进程查询，说明见 [额度从哪来](./docs/quotas.md) |
 | 设置 | `/settings` | 代理、命令、仓库路径、密钥和第三方推理 |
 
 以后新增的记录或管理页按同一方式做：独立路由、从顶栏进入、列表带会话 id。不要在对话主区域用面板、抽屉或弹层来承载这些记录。
@@ -155,6 +156,11 @@ export CURSOR_API_KEYS='key-a,key-b'
 - `plans/`：计划页里的计划，权限 `0600`
 - `keys.json`：在设置里添加的本机密钥
 - `provider.json`：第三方推理的地址和密钥，权限 `0600`
+- `quotas.json`：额度页上的「已领取」「锁定永久积分」标记。这不是各平台的余额
+
+## 额度从哪来
+
+第三方积分不向 DSH 要。DSH（`dsh --profile acp`）只跑编码对话。余额来自 DSH 的插件 **Jet Hub**（包名 `dsh-providers-hub`）：插件在自己的设置页登录和领取，并把快照写进 `~/.dsh/jet-hub/`。额度页只读其中四个 JSON，不调用插件，也不调用各平台。页面上的「领取」只记在 `quotas.json`。完整边界见 [额度从哪来](./docs/quotas.md)。
 
 ## 文档
 
@@ -176,6 +182,7 @@ export CURSOR_API_KEYS='key-a,key-b'
 - [2.0.0 规划](./docs/2.0.0-planning.md)
 - [1.2.0 规划](./docs/1.2.0-planning.md)
 - [开发规范与产品边界](./docs/development-guidelines.md)
+- [额度从哪来](./docs/quotas.md)
 
 ## 本地对照仓库
 

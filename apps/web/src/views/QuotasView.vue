@@ -179,7 +179,7 @@ async function onSaveDshHome(): Promise<void> {
   dshNotice.value = "";
   const ok = await quotas.saveDshHome(dshHomeDraft.value);
   if (ok) {
-    dshNotice.value = "DSH 目录已保存并重新同步";
+    dshNotice.value = "快照目录已保存，已重新读取 jet-hub";
   }
 }
 
@@ -202,7 +202,7 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
         <div class="head-copy">
           <h1>平台额度与积分</h1>
           <p class="subtitle">
-            保持 ACP 作为统一编码连接协议；汇总各平台三档到期分桶、刷新倒计时与每日可领积分。
+            第三方积分来自 DSH 的插件 Jet Hub 写在本机的快照，不向 DSH 对话进程查询。
           </p>
         </div>
         <div class="head-actions">
@@ -213,7 +213,7 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
             @click="showDshConfig = !showDshConfig"
           >
             <FolderCog :size="14" aria-hidden="true" />
-            <span>DSH 目录</span>
+            <span>快照目录</span>
           </button>
           <button
             type="button"
@@ -248,8 +248,8 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
 
       <section v-if="showDshConfig" class="dsh-bar" data-testid="dsh-config-bar">
         <div class="dsh-bar-head">
-          <label for="dsh-home-input">本机 DSH 数据目录（自动读取 <code>jet-hub/</code> 脱敏余额与签到快照）</label>
-          <span class="muted">留空默认读取 <code>$DSH_HOME</code> 或 <code>~/.dsh</code></span>
+          <label for="dsh-home-input">Jet Hub 数据目录。只读其中 <code>jet-hub/</code> 的四个 JSON，不启动 DSH</label>
+          <span class="muted">留空使用 <code>$DSH_HOME</code>，否则 <code>~/.dsh</code></span>
         </div>
         <form class="dsh-bar-form" @submit.prevent="onSaveDshHome">
           <input
@@ -263,6 +263,23 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
           <button type="submit" class="ghost action-btn">保存并同步</button>
         </form>
         <p v-if="dshNotice" class="ok-text">{{ dshNotice }}</p>
+      </section>
+
+      <section class="explain" data-testid="quota-source">
+        <h2>这些数字从哪来</h2>
+        <p>
+          DSH（命令 <code>dsh --profile acp</code>）是编码对话代理。额度页不向它要余额，也不靠它签到。
+        </p>
+        <p>
+          第三方积分来自 DSH 的插件 <strong>Jet Hub</strong>（包名 <code>dsh-providers-hub</code>）。登录、签到和真正的领取都在插件自己的设置页完成。插件把结果写进
+          <code>$DSH_HOME/jet-hub/</code>（默认 <code>~/.dsh/jet-hub</code>）。本页只读
+          <code>credits-cache.json</code>、<code>state.json</code>、<code>checkin-state.json</code>、<code>accounts.json</code>，不读密钥。
+        </p>
+        <p>
+          没有这些文件时，列表只是内置平台目录，没有余额。本页的「领取」和「锁定永久积分」只记在
+          <code>~/.oh-my-cursor/quotas.json</code>，不会让插件去领。插件的实时余额在
+          <code>jet-hub/cache/balance-readings.json</code>，本页还不读这个文件。
+        </p>
       </section>
 
       <section class="summary-strip" aria-label="额度总览指标" data-testid="quotas-summary">
@@ -295,11 +312,11 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
         </div>
 
         <div class="metric">
-          <span class="metric-label">DSH 桥接状态</span>
+          <span class="metric-label">Jet Hub 快照</span>
           <strong class="metric-value" :class="{ green: quotas.summary?.dshConnected }">
-            {{ quotas.summary?.dshConnected ? "已同步 DSH" : "能力目录模式" }}
+            {{ quotas.summary?.dshConnected ? "已读到文件" : "目录里没有快照" }}
           </strong>
-          <span class="metric-meta tabular-nums">上次同步 {{ formatTime(quotas.summary?.lastSyncedAt) }}</span>
+          <span class="metric-meta tabular-nums">只读 jet-hub · {{ formatTime(quotas.summary?.lastSyncedAt) }}</span>
         </div>
       </section>
 
@@ -497,12 +514,12 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
                   <span>永久 {{ item.buckets.permanent }}</span>
                 </div>
                 <div v-else class="meta-line">
-                  <span>已从本机 DSH 同步余额</span>
+                  <span>数字来自 jet-hub 快照</span>
                 </div>
               </template>
               <template v-else>
                 <div class="balance-unlinked">
-                  {{ item.category === "acp_agent" ? "由本机 ACP 会话上报用量" : "待连接本机 DSH 同步实时余额" }}
+                  {{ item.category === "acp_agent" ? "不读取该代理的账单。已安装只表示本机能找到命令" : "还没有读到该平台的 Jet Hub 快照" }}
                 </div>
                 <div class="meta-line">{{ capabilitySummary(item) }}</div>
               </template>
@@ -608,7 +625,7 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
               <div class="detail-info">
                 <p class="detail-note">{{ item.note }}</p>
                 <div class="meta-line">
-                  <span>连接来源：{{ item.connectionSource === "dsh_bridge" ? "本机 DSH 实时同步" : item.connectionSource === "acp_probe" ? "本机 ACP CLI 探测" : "能力目录与手动追踪" }}</span>
+                  <span>数据来源：{{ item.connectionSource === "dsh_bridge" ? "读到 jet-hub 快照" : item.connectionSource === "acp_probe" ? "本机已安装该 ACP 命令" : "仅平台目录，没有快照" }}</span>
                   <template v-if="item.checkin.resetLabel">
                     <span aria-hidden="true">·</span>
                     <span>{{ item.checkin.resetLabel }}</span>
@@ -763,6 +780,34 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
   to {
     transform: rotate(360deg);
   }
+}
+
+.explain {
+  padding: 14px 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--bg-divider);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.explain h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.explain p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.explain code {
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .dsh-bar {

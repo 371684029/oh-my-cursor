@@ -92,7 +92,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     unit: "credits",
     capabilities: caps({ balance: true }),
     claimUrl: "https://github.com/iJetLi/dsh-providers-hub",
-    note: "标准 ACP 聚合入口，挂载 dsh-providers-hub 后可按临期优先自动路由多平台账号池",
+    note: "对话走本机 dsh --profile acp。这一行的积分是 Jet Hub 快照里各平台积分的加总，不是 DSH 自己的账单。",
   },
   {
     id: "cursor",
@@ -159,7 +159,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "华为云",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
@@ -179,7 +179,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "腾讯",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
@@ -200,7 +200,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "腾讯国际版",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
@@ -220,7 +220,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "字节跳动",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
@@ -240,7 +240,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "阿里系",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
@@ -260,7 +260,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "有道",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
@@ -280,7 +280,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "MiniMax (国内/国际)",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
@@ -300,7 +300,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "智谱 z.ai",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "tokens",
     capabilities: caps({
       balance: true,
@@ -318,7 +318,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "魔搭社区",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
@@ -335,7 +335,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "智谱 (国内/国际)",
     category: "credit_provider",
     acpAgentId: "dsh",
-    acpCommandHint: "经由 DSH ACP · dsh-providers-hub",
+    acpCommandHint: "余额来自 Jet Hub 快照，不经过 ACP",
     unit: "credits",
     capabilities: caps({
       balance: true,
