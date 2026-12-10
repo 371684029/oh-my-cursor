@@ -50,7 +50,7 @@
 
 ### 2.5 额度页读谁
 
-`/quotas` 上的第三方积分不向 DSH 对话进程查询，也不调用各平台接口。数字只来自 DSH 插件 Jet Hub（包名 `dsh-providers-hub`）写在 `$DSH_HOME/jet-hub/` 的本机快照。DSH 本身（`dsh --profile acp`）只负责编码对话。说明见 [额度从哪来](./quotas.md)。
+`/quotas` 上的第三方积分不向 DSH 对话进程查询，也不自己登录各平台。余额读 DSH 插件 Jet Hub（包名 `dsh-providers-hub`）写在 `$DSH_HOME/jet-hub/cache/balance-readings.json` 的快照。领取只调用本机回环上的插件接口 `credits.claimAll`。DSH 本身（`dsh --profile acp`）只负责编码对话。安装和失败时的行为见 [额度与签到](./quotas.md)。
 
 ---
 

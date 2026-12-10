@@ -1,3 +1,4 @@
+import { createServer, type Server } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +10,43 @@ import { createApp, type RunningApp } from "./app.js";
 let home = "";
 let dshHome = "";
 let running: RunningApp | null = null;
+let hub: Server | null = null;
 const previousDshHome = process.env.DSH_HOME;
+const previousDshPort = process.env.DSH_PORT;
+
+function listen(server: Server): Promise<number> {
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port));
+  });
+}
+
+async function startHub(
+  onBody: (body: { payload?: { method?: string; payload?: { provider?: string; locked?: boolean } } }) => unknown,
+): Promise<void> {
+  hub = createServer((req, res) => {
+    if (req.url !== "/api/jet-hub") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString()) as {
+        payload?: { method?: string; payload?: { provider?: string; locked?: boolean } };
+      };
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ type: "server-response", result: onBody(body) }));
+    });
+  });
+  process.env.DSH_PORT = String(await listen(hub));
+}
+
+function seedAccounts(providers: Record<string, unknown>): void {
+  const dir = path.join(dshHome, "jet-hub");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "accounts.json"), `${JSON.stringify({ providers })}\n`);
+}
 
 async function boot(): Promise<number> {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "omc-quotas-home-"));
@@ -25,8 +62,14 @@ async function boot(): Promise<number> {
 afterEach(async () => {
   await running?.close();
   running = null;
+  if (hub) {
+    await new Promise<void>((resolve) => hub?.close(() => resolve()));
+    hub = null;
+  }
   if (previousDshHome === undefined) delete process.env.DSH_HOME;
   else process.env.DSH_HOME = previousDshHome;
+  if (previousDshPort === undefined) delete process.env.DSH_PORT;
+  else process.env.DSH_PORT = previousDshPort;
   if (home) fs.rmSync(home, { recursive: true, force: true });
   if (dshHome) fs.rmSync(dshHome, { recursive: true, force: true });
   home = "";
@@ -89,10 +132,44 @@ describe("Quotas & DSH ACP bridge API", () => {
 
     const dsh = overview.providers.find((item) => item.id === "dsh");
     expect(dsh?.buckets?.total).toBe(3350);
+    expect(overview.providers.find((item) => item.id === "codearts")?.checkin.status).toBe("unlinked");
+  });
+
+  it("reads balances from jet-hub/cache/balance-readings.json", async () => {
+    const port = await boot();
+    const cacheDir = path.join(dshHome, "jet-hub", "cache");
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const soonIso = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    fs.writeFileSync(
+      path.join(cacheDir, "balance-readings.json"),
+      JSON.stringify({
+        version: 1,
+        at: Date.now(),
+        readings: {
+          "buddy:acc-1": { at: Date.now(), reading: { name: "每日签到包", remaining: 80, expiredTime: soonIso } },
+        },
+      }),
+    );
+    const overview = (await fetch(`http://127.0.0.1:${port}/api/quotas`).then((res) => res.json())) as QuotasOverviewResponse;
+    const buddy = overview.providers.find((item) => item.id === "buddy");
+    expect(buddy?.accountCount).toBe(1);
+    expect(buddy?.buckets?.total).toBe(80);
+    expect(buddy?.checkin.status).toBe("claimable");
+    expect(overview.providers.find((item) => item.id === "codearts")?.checkin.status).toBe("unlinked");
+    expect(overview.summary.claimableCount).toBe(1);
   });
 
   it("executes sequential batch claim, skips captcha-excluded zcode, and persists claimed state", async () => {
     const port = await boot();
+    seedAccounts({ buddy: { accountCount: 1 }, zcode: { accountCount: 1 } });
+    const providers: string[] = [];
+    await startHub((body) => {
+      providers.push(body.payload?.payload?.provider ?? "");
+      return {
+        ok: true,
+        value: { results: [{ outcome: { kind: "claimed", message: "已领取 10" } }] },
+      };
+    });
 
     const first = (await fetch(`http://127.0.0.1:${port}/api/quotas/claim`, {
       method: "POST",
@@ -100,6 +177,7 @@ describe("Quotas & DSH ACP bridge API", () => {
       body: JSON.stringify({ all: true }),
     }).then((r) => r.json())) as QuotaClaimResponse;
 
+    expect(providers).toEqual(["buddy"]);
     expect(first.results.some((r) => r.providerId === "buddy" && r.outcome === "claimed")).toBe(true);
     expect(first.results.some((r) => r.providerId === "zcode" && r.outcome === "skipped_manual")).toBe(true);
     expect(first.overview.summary.autoClaimableCount).toBe(0);
@@ -125,8 +203,48 @@ describe("Quotas & DSH ACP bridge API", () => {
     expect(marked.summary.claimableCount).toBe(0);
   });
 
+  it("does not record a claim when Jet Hub refuses or is not running", async () => {
+    const port = await boot();
+    seedAccounts({ buddy: { accountCount: 1 } });
+    await startHub(() => ({ ok: false, error: { message: "领取失败" } }));
+    const refused = (await fetch(`http://127.0.0.1:${port}/api/quotas/claim`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ providerId: "buddy" }),
+    }).then((res) => res.json())) as QuotaClaimResponse;
+    expect(refused.results[0]).toMatchObject({ providerId: "buddy", outcome: "failed", message: "领取失败" });
+
+    await new Promise<void>((resolve) => hub?.close(() => resolve()));
+    hub = null;
+    const closed = createServer();
+    const closedPort = await listen(closed);
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    process.env.DSH_PORT = String(closedPort);
+    const offline = (await fetch(`http://127.0.0.1:${port}/api/quotas/claim`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ providerId: "buddy" }),
+    }).then((res) => res.json())) as QuotaClaimResponse;
+    expect(offline.results[0]?.outcome).toBe("failed");
+    expect(offline.results[0]?.message).toContain("连不上本机 DSH");
+
+    const quotaFile = path.join(home, "quotas.json");
+    if (fs.existsSync(quotaFile)) {
+      const saved = JSON.parse(fs.readFileSync(quotaFile, "utf8")) as {
+        providers?: Record<string, { lastClaimedAt?: string }>;
+      };
+      expect(saved.providers?.buddy?.lastClaimedAt).toBeUndefined();
+    }
+  });
+
   it("enforces permanentLock capability boundaries and supports switching active ACP agent to dsh", async () => {
     const port = await boot();
+    await startHub((body) => {
+      if (body.payload?.method === "credits.permanentLock") {
+        return { ok: true, value: { locked: Boolean(body.payload.payload?.locked) } };
+      }
+      return { ok: false, error: { message: "不是锁定" } };
+    });
 
     // CodeArts has no permanent pool -> must reject permanentLockEnabled with 400.
     const badLock = await fetch(`http://127.0.0.1:${port}/api/quotas/codearts/prefs`, {

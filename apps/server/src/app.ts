@@ -13,6 +13,7 @@ import { redact } from "./redact.js";
 import { createConfigRouter } from "./routes/configRoutes.js";
 import { createQuotaRouter } from "./routes/quotaRoutes.js";
 import { createSessionRouter } from "./routes/sessionRoutes.js";
+import type { JetHubClient } from "./jetHubClient.js";
 import { createQuotaService } from "./quotas.js";
 import type { SpawnFn, SpawnRecord } from "./runner.js";
 import { hostAndOriginGuard, isAllowedHost, isAllowedOrigin } from "./security.js";
@@ -25,6 +26,7 @@ export interface AppOptions {
   spawnImpl?: SpawnFn;
   webRoot?: string;
   disablePty?: boolean;
+  jetHub?: JetHubClient;
 }
 
 export interface RunningApp {
@@ -89,7 +91,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
     broadcast,
   });
 
-  const quotas = createQuotaService({ home, configs });
+  const quotas = createQuotaService({ home, configs, jetHub: options.jetHub });
 
   app.use("/api", hostAndOriginGuard);
   app.use("/api", createConfigRouter({ configs, pool, providers, runner, secrets }));
@@ -149,7 +151,9 @@ export function createApp(options: AppOptions = {}): RunningApp {
     const group = clients.get(sessionId) ?? new Set<WebSocket>();
     group.add(socket);
     clients.set(sessionId, group);
-    socket.send(JSON.stringify({ type: "replay", blocks: redact(session.blocks, secrets()) }));
+    socket.send(
+      JSON.stringify({ type: "replay", status: session.status, blocks: redact(session.blocks, secrets()) }),
+    );
     socket.on("close", () => {
       group.delete(socket);
       if (group.size === 0) clients.delete(sessionId);

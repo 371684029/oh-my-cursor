@@ -1,41 +1,79 @@
-# 额度从哪来
+# 额度与签到
 
-`/quotas` 上的第三方积分**不向 DSH 对话进程查询**，也**不调用** CodeArts、CodeBuddy、TRAE 等平台的接口。
-
-两件名字相近的事要分开：
+`/quotas` 上的第三方积分不向 DSH 的编码对话进程查询，也不自己登录 CodeArts、CodeBuddy、TRAE 等平台。
 
 | | 是什么 | 和额度页的关系 |
 |---|---|---|
-| **DSH** | 本机编码代理 DeepSeek Harness。对话时网关执行 `dsh --profile acp` | 只负责编码对话。额度页不向这个进程要余额，也不靠它去签到 |
-| **Jet Hub** | DSH 的插件，包名 `dsh-providers-hub` | 在插件自己的设置页登录各平台、签到、领取积分，并把结果写进本机目录。额度页只读这些文件 |
+| **DSH** | 本机编码代理 DeepSeek Harness。对话时网关执行 `dsh --profile acp` | 只负责编码对话。额度页不向这个进程要余额 |
+| **Jet Hub** | DSH 的插件，包名 `dsh-providers-hub` | 登录各平台、真正向上游领取。oh-my-cursor 只调用本机插件已经提供的接口，并读它落下的余额文件 |
 
-插件的登录、续期、一键领取、永久积分锁定都在 Jet Hub 设置页完成（DSH 里打开「Jet Hub」，或「设置 → 插件 → Jet Hub」）。oh-my-cursor 不加载这个插件，也不替它发请求。
+oh-my-cursor 不保存各平台的令牌或 Cookie。登录只在 Jet Hub 的设置页完成。
 
-## 本页实际读什么
+## 先装好 DSH 和插件
 
-默认目录是 `$DSH_HOME`，没设置时是 `~/.dsh`。额度页只看其中的 `jet-hub/`，并且只认这四个文件：
+1. 安装并启动 DSH。Web 界面默认听 `127.0.0.1:8123`。换端口时设置 `DSH_PORT`，主机保持本机，不要改成别的机器。
+2. 安装 Jet Hub。桌面端：
+
+   ```bash
+   dsh plugin add dsh-providers-hub
+   ```
+
+   已经开着 DSH Web 时：
+
+   ```bash
+   dsh plugin --profile web add dsh-providers-hub
+   ```
+
+   仓库在 <https://gitee.com/iJetLi/deepseek-harness-codearts>，GitHub 镜像是 `iJetLi/dsh-providers-hub`。插件不注册斜杠命令，装好后在 DSH 里打开「Jet Hub」，或「设置 → 插件 → Jet Hub」。
+3. 在 Jet Hub 里至少登录一个平台账号。没有账号时，额度页把该平台标成「未接入」，不会把它算进「今日可领」，也不会假装领取成功。
+4. 确认 DSH 仍在本机 8123（或你设置的 `DSH_PORT`）上。OpenAI 网关端口 8326 不是签到接口。
+5. 打开 oh-my-cursor 的 `/quotas`，点「刷新同步」，再点「领取」或「一键领取全部」。
+
+数据目录默认是 `$DSH_HOME`，没设置时是 `~/.dsh`。额度页上的「快照目录」可以改成别的绝对路径，留空则回到默认。
+
+## 领取时实际发生什么
+
+oh-my-cursor 只向 `http://127.0.0.1:<DSH_PORT 或 8123>/api/jet-hub` 发 JSON。一键领取按平台顺序调用，一次一个，方法是 `credits.claimAll`，载荷是 `{ "provider": "buddy" }` 这种平台 id。
+
+成功时插件返回每个账号的 `outcome.kind`：`claimed`、`already-claimed`、`failed`，或活动未开启时的 `inactive`。只有插件确认领到或本周期已经领过，oh-my-cursor 才在 `~/.oh-my-cursor/quotas.json` 记下时间。
+
+下面几种情况页面显示失败，并且**不会**写成已领：
+
+- 本机没有 DSH，连接被拒绝或超时
+- DSH 返回 401（先在本机打开 DSH，并在 Jet Hub 里登录过）
+- 插件返回 `ok: false`，或某个账号领取失败
+
+锁定永久积分走同一条地址，方法是 `credits.permanentLock`，载荷是 `{ "provider", "locked" }`。插件把它写进 `jet-hub/permanent-locks.json`。平台没有永久积分池时，页面直接拒绝，不会发请求。
+
+ZCode 需要浏览器验证码。一键领取全部会跳过它。单独点「交给插件」会把这一次交给插件，插件可能打开本机浏览器。
+
+## 余额从哪个文件来
+
+优先读插件写下的实时余额：
+
+`~/.dsh/jet-hub/cache/balance-readings.json`
+
+文件版本是 `1`。`readings` 的键是 `平台:账号`，值里的 `reading` 带剩余额度和到期时间。读到某个平台的账号后，这一行才可能是「今日可领」。
+
+下面四个旧文件名如果还在 `jet-hub/` 里，也会读，用来兼容已经导出的快照：
 
 - `credits-cache.json`
 - `state.json`
 - `checkin-state.json`
 - `accounts.json`
 
-读到的是余额、资源包到期时间、账号数量和签到时间。令牌、Cookie、密钥即使出现在文件里也会丢掉，不会进页面、接口或日志。
+同一平台若同时出现在实时余额里，以 `balance-readings.json` 的账号和余额为准。令牌、Cookie、密钥即使出现在这些文件里也会丢掉，不会进页面、接口或日志。
 
-四个文件都不存在时，页面仍列出内置的平台目录：谁支持每日签到、几点刷新、官网地址。这时没有余额。状态显示为「目录里没有快照」。
+账号池还可能在 `jet-hub/state.json`，用量流水在 `jet-hub/token-ledger.json`。额度页不展示用量流水。
 
-Cursor、grok build、OpenCode、Claude、Codex 这几行是本应用自己的 ACP 代理。「已安装」只表示本机能找到对应命令，**不表示**读过它们的账单。
+没有这些文件时，页面仍列出内置平台目录，状态是「目录里没有快照」。没有账号的每日签到平台显示「未接入」。
+
+Cursor、grok build、OpenCode、Claude、Codex 这几行是本应用自己的 ACP 代理。「已安装」只表示本机能找到对应命令，不表示读过它们的账单。
 
 名为 DSH 的那一行如果出现积分，是把快照里各平台积分加在一起，不是 DSH 产品自己的账单。
 
 ## 本页不会做的事
 
-- 不启动 `dsh` 来查额度。
-- 不调用 Jet Hub，也不调用各平台。
-- 页面上的「领取」和「锁定永久积分」只写进 `~/.oh-my-cursor/quotas.json`，用来记住你在这里标过。插件不会因此去领，永久积分也不会因此被锁住。真正的领取和锁定在 Jet Hub 设置页。
-
-## 和插件真实文件的差别
-
-Jet Hub 当前把账号池写在 `jet-hub/state.json`，把实时余额写在 `jet-hub/cache/balance-readings.json`，把历史用量写在 `jet-hub/token-ledger.json`。
-
-本页会读 `state.json`，**还不读** `cache/balance-readings.json` 和 `token-ledger.json`。只安装插件、目录里没有上面列出的四个文件名时，额度页的余额仍然是空的。
+- 不自己实现各平台的登录和签到协议。
+- 不读取插件里的令牌或 Cookie。
+- 不把额度请求发到 `127.0.0.1` 以外的地址，也不跟随跳转到别的主机。

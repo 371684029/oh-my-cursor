@@ -3,7 +3,7 @@ import { AGENT_IDS, type AgentId } from "./agents.js";
 
 export type QuotaCategory = "acp_agent" | "credit_provider";
 export type QuotaConnectionSource = "dsh_bridge" | "acp_probe" | "manual";
-export type QuotaCheckinStatus = "claimable" | "claimed" | "manual_only" | "unsupported";
+export type QuotaCheckinStatus = "claimable" | "claimed" | "manual_only" | "unsupported" | "unlinked";
 export type QuotaUnit = "credits" | "tokens" | "usd";
 
 export interface QuotaCapabilities {

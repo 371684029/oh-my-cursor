@@ -82,7 +82,7 @@ export function createConfigRouter(deps: {
       return;
     }
     const current = configs.read();
-    const cursorBin = parsed.data.cursorBin.trim();
+    const cursorBin = (parsed.data.cursorBin !== undefined ? parsed.data.cursorBin : current.cursorBin).trim();
     const model = parsed.data.model.trim();
     const agentId = parsed.data.agentId ?? current.agentId;
     const known = secrets();
@@ -165,8 +165,7 @@ export function createConfigRouter(deps: {
     }
     if (data.enabled) {
       const current = configs.read();
-      const fromEnv = (process.env.CURSOR_CLI_BIN ?? "").trim();
-      const cursorBin = current.cursorBin.trim() || fromEnv || "grok";
+      const cursorBin = current.cursorBin.trim() || "grok";
       const model = current.model.trim() || PROVIDER_LOGICAL_NAME;
       configs.write({ ...current, agentId: "grok", cursorBin, model, approval: "force" });
     }

@@ -4,6 +4,7 @@ import { deriveConnectionState } from "./connection";
 import { mergeDraftText } from "./draftBridge";
 import { renderMarkdown } from "./markdown";
 import { parseTerminalFrame } from "./terminalSocket";
+import { statusAfterReplay } from "./replayStatus";
 import { transcriptFromBlocks } from "./transcript";
 
 const baseHealth: HealthResponse = {
@@ -113,6 +114,20 @@ describe("parseTerminalFrame", () => {
     expect(parseTerminalFrame('{"type":"chunk","data":"hi"}')).toEqual({ type: "chunk", data: "hi" });
     expect(parseTerminalFrame("not-json")).toBeNull();
     expect(parseTerminalFrame("[]")).toBeNull();
+  });
+});
+
+describe("statusAfterReplay", () => {
+  const finished = { kind: "event" as const, event: { type: "session.finished" as const, exitCode: 0 } };
+  const user = { kind: "user" as const, text: "第二轮" };
+
+  it("keeps a later turn running when the gateway says it is running", () => {
+    expect(statusAfterReplay([finished, user], "running")).toBe("running");
+  });
+
+  it("treats a user message after an older finish as still running", () => {
+    expect(statusAfterReplay([finished, user])).toBe("running");
+    expect(statusAfterReplay([user, finished])).toBe("done");
   });
 });
 

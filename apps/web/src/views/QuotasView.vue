@@ -179,7 +179,7 @@ async function onSaveDshHome(): Promise<void> {
   dshNotice.value = "";
   const ok = await quotas.saveDshHome(dshHomeDraft.value);
   if (ok) {
-    dshNotice.value = "快照目录已保存，已重新读取 jet-hub";
+    dshNotice.value = "快照目录已保存，已重新读取余额缓存";
   }
 }
 
@@ -202,7 +202,7 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
         <div class="head-copy">
           <h1>平台额度与积分</h1>
           <p class="subtitle">
-            第三方积分来自 DSH 的插件 Jet Hub 写在本机的快照，不向 DSH 对话进程查询。
+            余额读本机 Jet Hub 快照。领取会调用本机 DSH 上的插件，不会只在这里记一笔。
           </p>
         </div>
         <div class="head-actions">
@@ -248,7 +248,7 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
 
       <section v-if="showDshConfig" class="dsh-bar" data-testid="dsh-config-bar">
         <div class="dsh-bar-head">
-          <label for="dsh-home-input">Jet Hub 数据目录。只读其中 <code>jet-hub/</code> 的四个 JSON，不启动 DSH</label>
+          <label for="dsh-home-input">Jet Hub 数据目录。余额读 <code>jet-hub/cache/balance-readings.json</code></label>
           <span class="muted">留空使用 <code>$DSH_HOME</code>，否则 <code>~/.dsh</code></span>
         </div>
         <form class="dsh-bar-form" @submit.prevent="onSaveDshHome">
@@ -268,17 +268,16 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
       <section class="explain" data-testid="quota-source">
         <h2>这些数字从哪来</h2>
         <p>
-          DSH（命令 <code>dsh --profile acp</code>）是编码对话代理。额度页不向它要余额，也不靠它签到。
+          DSH（命令 <code>dsh --profile acp</code>）是编码对话代理。额度页不向这个进程要余额。
         </p>
         <p>
-          第三方积分来自 DSH 的插件 <strong>Jet Hub</strong>（包名 <code>dsh-providers-hub</code>）。登录、签到和真正的领取都在插件自己的设置页完成。插件把结果写进
-          <code>$DSH_HOME/jet-hub/</code>（默认 <code>~/.dsh/jet-hub</code>）。本页只读
-          <code>credits-cache.json</code>、<code>state.json</code>、<code>checkin-state.json</code>、<code>accounts.json</code>，不读密钥。
+          第三方积分来自 DSH 的插件 <strong>Jet Hub</strong>（包名 <code>dsh-providers-hub</code>）。先在插件设置页登录账号。本页读
+          <code>$DSH_HOME/jet-hub/cache/balance-readings.json</code>（默认 <code>~/.dsh</code>），不读令牌和 Cookie。
         </p>
         <p>
-          没有这些文件时，列表只是内置平台目录，没有余额。本页的「领取」和「锁定永久积分」只记在
-          <code>~/.oh-my-cursor/quotas.json</code>，不会让插件去领。插件的实时余额在
-          <code>jet-hub/cache/balance-readings.json</code>，本页还不读这个文件。
+          「领取」会向本机 <code>127.0.0.1</code> 上的 DSH（默认端口 8123，可用 <code>DSH_PORT</code> 改）发送
+          <code>credits.claimAll</code>。DSH 没启动、插件拒绝或没有账号时，这一行是失败，不会写成已领。ZCode 需要验证码，一键领取会跳过；单独点「交给插件」时，插件可能打开浏览器。安装步骤见仓库里的
+          <code>docs/quotas.md</code>。
         </p>
       </section>
 
@@ -314,7 +313,7 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
         <div class="metric">
           <span class="metric-label">Jet Hub 快照</span>
           <strong class="metric-value" :class="{ green: quotas.summary?.dshConnected }">
-            {{ quotas.summary?.dshConnected ? "已读到文件" : "目录里没有快照" }}
+            {{ quotas.summary?.dshConnected ? "已读到余额" : "目录里没有快照" }}
           </strong>
           <span class="metric-meta tabular-nums">只读 jet-hub · {{ formatTime(quotas.summary?.lastSyncedAt) }}</span>
         </div>
@@ -556,6 +555,10 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
                   </template>
                 </div>
               </template>
+              <template v-else-if="item.checkin.status === 'unlinked'">
+                <div class="status-line muted">未接入</div>
+                <div class="meta-line">先在 Jet Hub 登录这个平台</div>
+              </template>
               <template v-else>
                 <div class="status-line muted">无每日签到</div>
                 <div class="meta-line">按账号订阅或按量计费</div>
@@ -575,6 +578,15 @@ async function onSwitchAcpAgent(agentId: AgentId): Promise<void> {
               </button>
 
               <template v-else-if="item.checkin.status === 'manual_only'">
+                <button
+                  type="button"
+                  class="row-primary-btn"
+                  :disabled="quotas.claiming"
+                  :data-testid="`claim-btn-${item.id}`"
+                  @click="quotas.claimSingle(item.id)"
+                >
+                  {{ quotas.claimingTarget === item.id ? "领取中…" : "交给插件" }}
+                </button>
                 <a
                   v-if="isSafeHttpsUrl(item.claimUrl)"
                   :href="item.claimUrl"

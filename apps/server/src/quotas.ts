@@ -19,6 +19,7 @@ import {
   type QuotasOverviewResponse,
 } from "@oh-my-cursor/protocol";
 import { launchAgent } from "./agentRegistry.js";
+import { liveJetHubClient, type JetHubClient } from "./jetHubClient.js";
 import { commandExists, type configStore, writeFileAtomic } from "./store.js";
 
 const DEFAULT_EXPIRY_WINDOW_DAYS = 15;
@@ -155,7 +156,7 @@ function extractPackages(entry: Record<string, unknown>, prefix: string): Credit
         id: `${prefix}-balance`,
         label: "账户可用余额",
         remaining: scalarBalance,
-        expiresAt: toIsoDate(entry.deductionEndTime) ?? toIsoDate(entry.expiresAt),
+        expiresAt: toIsoDate(entry.deductionEndTime) ?? toIsoDate(entry.expiresAt) ?? toIsoDate(entry.expiredTime),
         expiringRemaining: toFiniteNumber(entry.expiringRemaining) ?? undefined,
       });
     }
@@ -166,10 +167,51 @@ function extractPackages(entry: Record<string, unknown>, prefix: string): Credit
 /**
  * Reads quota snapshots from the Jet Hub plugin directory (`$DSH_HOME/jet-hub`).
  * Jet Hub (`dsh-providers-hub`) is a DSH plugin. This function does not spawn `dsh`
- * and does not call the plugin. It only reads the four JSON names below and keeps
- * balances, expiry, account counts, and check-in times. Tokens and cookies are ignored.
- * The plugin's live balance file is `jet-hub/cache/balance-readings.json`, which is not read here.
+ * and does not call the plugin. It reads the four legacy JSON names plus
+ * `cache/balance-readings.json`. Tokens and cookies are ignored.
+ * Claiming and permanent locks go through `jetHubClient`, not through these files.
  */
+function applyBalanceReadings(dshHome: string, providers: Map<string, DshBridgeProviderData>): boolean {
+  const filePath = resolveInside(dshHome, "jet-hub", "cache", "balance-readings.json");
+  if (!filePath) return false;
+  const parsed = readJsonSafe(filePath);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const root = parsed as { version?: unknown; readings?: unknown };
+  if (root.version !== 1 || !root.readings || typeof root.readings !== "object" || Array.isArray(root.readings)) {
+    return false;
+  }
+  const grouped = new Map<string, { ids: Set<string>; packages: CreditPackageItem[] }>();
+  for (const [key, value] of Object.entries(root.readings as Record<string, unknown>)) {
+    const sep = key.indexOf(":");
+    if (sep <= 0) continue;
+    const id = canonicalProviderId(key.slice(0, sep));
+    if (!getQuotaProvider(id)) continue;
+    const accountId = key.slice(sep + 1);
+    const slot = grouped.get(id) ?? { ids: new Set<string>(), packages: [] };
+    slot.ids.add(accountId);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const reading = (value as { reading?: unknown }).reading;
+      const source =
+        reading && typeof reading === "object" && !Array.isArray(reading)
+          ? (reading as Record<string, unknown>)
+          : null;
+      const nested = source?.balance;
+      const balance =
+        nested && typeof nested === "object" && !Array.isArray(nested)
+          ? (nested as Record<string, unknown>)
+          : source;
+      if (balance) slot.packages.push(...extractPackages(balance, `${id}-reading-${accountId}`));
+    }
+    grouped.set(id, slot);
+  }
+  for (const [id, slot] of grouped) {
+    const existing = providers.get(id) ?? { accountCount: 0, packages: [] };
+    existing.accountCount = slot.ids.size;
+    existing.packages = slot.packages;
+    providers.set(id, existing);
+  }
+  return true;
+}
 export function readDshBridgeSnapshot(dshHomeInput?: string): DshBridgeSnapshot {
   const dshHome = (dshHomeInput ?? "").trim() || defaultDshHome();
   const providers = new Map<string, DshBridgeProviderData>();
@@ -245,6 +287,8 @@ export function readDshBridgeSnapshot(dshHomeInput?: string): DshBridgeSnapshot 
     }
   }
 
+  if (applyBalanceReadings(dshHome, providers)) foundAnyValidFile = true;
+
   return { connected: foundAnyValidFile, dshHome, providers };
 }
 
@@ -256,15 +300,45 @@ export interface QuotaService {
     providerId: string,
     patch: { includeInAutoClaim?: boolean; permanentLockEnabled?: boolean; markClaimedToday?: boolean },
     nowMs?: number,
-  ): { ok: true; overview: QuotasOverviewResponse } | { ok: false; status: number; message: string };
+  ): Promise<{ ok: true; overview: QuotasOverviewResponse } | { ok: false; status: number; message: string }>;
   updateSettings(dshHome: string, nowMs?: number): { ok: true; overview: QuotasOverviewResponse } | { ok: false; status: number; message: string };
+}
+
+function mapPluginClaim(value: unknown): { outcome: QuotaClaimItemResult["outcome"]; message: string } {
+  const rec = value && typeof value === "object" ? (value as { results?: unknown }) : null;
+  const rows = Array.isArray(rec?.results) ? rec.results : [];
+  if (rows.length === 0) {
+    return { outcome: "failed", message: "Jet Hub 没有返回账号领取结果" };
+  }
+  let claimed = 0;
+  let already = 0;
+  let failed = 0;
+  const messages: string[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") {
+      failed += 1;
+      continue;
+    }
+    const outcome = (row as { outcome?: { kind?: unknown; message?: unknown } }).outcome;
+    const kind = typeof outcome?.kind === "string" ? outcome.kind : "";
+    if (typeof outcome?.message === "string" && outcome.message.trim()) messages.push(outcome.message.trim());
+    if (kind === "claimed") claimed += 1;
+    else if (kind === "already-claimed") already += 1;
+    else failed += 1;
+  }
+  const message = messages[0] ?? (claimed > 0 ? "已领取" : already > 0 ? "本周期已领取" : "领取失败");
+  if (claimed > 0) return { outcome: "claimed", message };
+  if (failed === 0 && already > 0) return { outcome: "already_claimed", message };
+  return { outcome: "failed", message };
 }
 
 export function createQuotaService(deps: {
   home: string;
   configs: ReturnType<typeof configStore>;
+  jetHub?: JetHubClient;
 }): QuotaService {
   const file = path.join(deps.home, "quotas.json");
+  const jetHub = deps.jetHub ?? liveJetHubClient();
   let lastSyncedAt = new Date().toISOString();
 
   function readStore(): StoredQuotaFile {
@@ -312,6 +386,18 @@ export function createQuotaService(deps: {
 
     const schedule = computeResetSchedule(desc.resetRule, nowMs);
     const nextResetAt = new Date(schedule.nextResetMs).toISOString();
+    const hasAccount = Boolean(bridgeData && (bridgeData.accountCount > 0 || bridgeData.packages.length > 0));
+    if (!hasAccount) {
+      return {
+        status: "unlinked",
+        canAutoClaim: false,
+        nextResetAt,
+        resetLabel: desc.resetRule.label,
+        lastClaimedAt: null,
+        lastMessage: "Jet Hub 里还没有这个平台的账号",
+        rewardHint: desc.rewardHint,
+      };
+    }
     const candidates = [prefs.manualClaimedAt, saved?.lastClaimedAt, bridgeData?.lastClaimedAt].filter(
       (value): value is string => Boolean(value),
     );
@@ -484,7 +570,7 @@ export function createQuotaService(deps: {
     async claim(input, nowMs = Date.now()) {
       const current = buildOverview(nowMs);
       const targets = input.all
-        ? current.providers.filter((item) => item.capabilities.dailyCheckin && item.prefs.includeInAutoClaim)
+        ? current.providers.filter((item) => item.checkin.status === "claimable" && item.checkin.canAutoClaim)
         : current.providers.filter((item) => item.id === input.providerId);
 
       // In batch mode, also surface excluded captcha platforms as explicit skipped_manual receipts.
@@ -509,12 +595,13 @@ export function createQuotaService(deps: {
           });
           continue;
         }
-        if (provider.capabilities.autoCheckinExcluded) {
+        if (input.all && provider.capabilities.autoCheckinExcluded) continue;
+        if (provider.checkin.status === "unlinked") {
           results.push({
             providerId: provider.id,
             label: provider.label,
-            outcome: "skipped_manual",
-            message: "需过人机验证码，已跳过自动领取，请点直达后手动标记已领",
+            outcome: "failed",
+            message: "Jet Hub 里还没有这个平台的账号。请先在插件设置页登录",
           });
           continue;
         }
@@ -528,21 +615,30 @@ export function createQuotaService(deps: {
           continue;
         }
 
-        const prev = stored.providers[provider.id] ?? {};
-        const message = current.summary.dshConnected
-          ? `已同步本机 DSH 领取记录（${provider.checkin.rewardHint || "每日签到"}）`
-          : `已登记本周期领取（本机未检测到 DSH 桥接，请核对官网到账）`;
-
-        stored.providers[provider.id] = {
-          ...prev,
-          lastClaimedAt: nowIso,
-          lastMessage: message,
-        };
+        const remote = await jetHub.claim(provider.id);
+        if (!remote.ok) {
+          results.push({
+            providerId: provider.id,
+            label: provider.label,
+            outcome: "failed",
+            message: remote.error || "Jet Hub 领取失败",
+          });
+          continue;
+        }
+        const mapped = mapPluginClaim(remote.value);
+        if (mapped.outcome === "claimed" || mapped.outcome === "already_claimed") {
+          const prev = stored.providers[provider.id] ?? {};
+          stored.providers[provider.id] = {
+            ...prev,
+            lastClaimedAt: nowIso,
+            lastMessage: mapped.message,
+          };
+        }
         results.push({
           providerId: provider.id,
           label: provider.label,
-          outcome: "claimed",
-          message,
+          outcome: mapped.outcome,
+          message: mapped.message,
           rewardLabel: provider.checkin.rewardHint,
         });
       }
@@ -556,7 +652,7 @@ export function createQuotaService(deps: {
         });
       }
 
-      if (results.some((item) => item.outcome === "claimed")) {
+      if (results.some((item) => item.outcome === "claimed" || item.outcome === "already_claimed")) {
         lastSyncedAt = nowIso;
         writeStore(stored);
       }
@@ -567,7 +663,7 @@ export function createQuotaService(deps: {
       };
     },
 
-    updatePrefs(providerId, patch, nowMs = Date.now()) {
+    async updatePrefs(providerId, patch, nowMs = Date.now()) {
       const desc = getQuotaProvider(providerId);
       if (!desc) {
         return { ok: false, status: 404, message: "找不到指定平台" };
@@ -587,6 +683,10 @@ export function createQuotaService(deps: {
         next.includeInAutoClaim = desc.capabilities.autoCheckinExcluded ? false : patch.includeInAutoClaim;
       }
       if (patch.permanentLockEnabled !== undefined) {
+        const remote = await jetHub.lock(providerId, patch.permanentLockEnabled);
+        if (!remote.ok) {
+          return { ok: false, status: 502, message: remote.error || "Jet Hub 没有锁定永久积分" };
+        }
         next.permanentLockEnabled = patch.permanentLockEnabled;
       }
       if (patch.markClaimedToday === true) {

@@ -44,7 +44,8 @@ export function normalizeAgentConfig(input: { agentId?: unknown; cursorBin?: unk
 
 export function launchAgent(config: { agentId: AgentId; cursorBin: string; model: string }): AgentLaunch {
   const spec = SPECS[config.agentId];
-  const override = config.cursorBin.trim() || (process.env.CURSOR_CLI_BIN ?? "").trim() || spec.bin;
+  const fromEnv = config.agentId === "cursor" ? (process.env.CURSOR_CLI_BIN ?? "").trim() : "";
+  const override = config.cursorBin.trim() || fromEnv || spec.bin;
   const parts = tokenizeCommand(override);
   const cmd = parts[0] || spec.bin;
   const model = config.model.trim();

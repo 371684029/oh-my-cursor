@@ -28,13 +28,13 @@ export function createQuotaRouter(deps: { quotas: QuotaService }): Router {
     res.json(result);
   });
 
-  router.patch("/quotas/:id/prefs", (req, res) => {
+  router.patch("/quotas/:id/prefs", async (req, res) => {
     const parsed = quotaPrefsBodySchema.safeParse(req.body);
     if (!parsed.success) {
       sendJson(res, 400, { message: parsed.error.issues[0]?.message ?? "偏好参数无效" });
       return;
     }
-    const updated = quotas.updatePrefs(req.params.id, parsed.data);
+    const updated = await quotas.updatePrefs(req.params.id, parsed.data);
     if (!updated.ok) {
       sendJson(res, updated.status, { message: updated.message });
       return;

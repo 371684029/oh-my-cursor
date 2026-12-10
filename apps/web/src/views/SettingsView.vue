@@ -58,6 +58,13 @@ watch(
   { immediate: true },
 );
 
+watch(agentId, (next, prev) => {
+  if (!hydrated.value || next === prev) return;
+  const saved = store.config;
+  if (!saved) return;
+  cursorBin.value = next === saved.agentId ? saved.cursorBin : "";
+});
+
 async function loadProvider(): Promise<void> {
   const provider = await getProvider();
   providerEnabled.value = provider.enabled;

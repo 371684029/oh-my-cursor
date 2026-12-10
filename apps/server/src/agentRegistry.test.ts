@@ -54,6 +54,16 @@ describe("launchAgent", () => {
       args: ["/tmp/fixture-acp.mjs", "acp"],
     });
   });
+
+  it("applies CURSOR_CLI_BIN only when the selected agent is Cursor and the command is empty", () => {
+    process.env.CURSOR_CLI_BIN = "node /tmp/cursor-only.mjs";
+    expect(launchAgent({ agentId: "grok", cursorBin: "", model: "" }).cmd).toBe("grok");
+    expect(launchAgent({ agentId: "cursor", cursorBin: "", model: "" })).toMatchObject({
+      cmd: "node",
+      args: ["/tmp/cursor-only.mjs", "acp"],
+    });
+    expect(launchAgent({ agentId: "cursor", cursorBin: "agent", model: "" }).cmd).toBe("agent");
+  });
 });
 
 describe("normalizeAgentConfig", () => {

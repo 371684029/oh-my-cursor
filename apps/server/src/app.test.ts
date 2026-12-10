@@ -51,6 +51,13 @@ async function boot(): Promise<number> {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "omc-home-"));
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "omc-repo-"));
   process.env.OH_MY_CURSOR_GROK_CONFIG = path.join(home, "grok-config.toml");
+  const bin = (process.env.CURSOR_CLI_BIN ?? "").trim();
+  if (bin) {
+    fs.writeFileSync(
+      path.join(home, "config.json"),
+      `${JSON.stringify({ workspaceRoot: "", agentId: "grok", cursorBin: bin, model: "", approval: "force" }, null, 2)}\n`,
+    );
+  }
   running = createApp({ home });
   return listen(running);
 }
@@ -124,6 +131,45 @@ describe("gateway", () => {
       keys: [],
     });
     expect(JSON.stringify(config)).not.toContain("CURSOR_API_KEY");
+  });
+
+  it("replays the live session status when an older turn already finished", async () => {
+    const port = await boot();
+    const id = "11111111-1111-4111-8111-111111111111";
+    const now = new Date().toISOString();
+    fs.mkdirSync(path.join(home, "sessions"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, "sessions", `${id}.json`),
+      JSON.stringify({
+        id,
+        title: "未命名",
+        cwd: "",
+        createdAt: now,
+        updatedAt: now,
+        status: "running",
+        blocks: [
+          { kind: "event", event: { type: "session.finished", exitCode: 0 } },
+          { kind: "user", text: "第二轮" },
+        ],
+      }),
+    );
+    const frame = await new Promise<{ type: string; status?: string }>((resolve, reject) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?sessionId=${id}`);
+      const timer = setTimeout(() => {
+        socket.close();
+        reject(new Error("replay timed out"));
+      }, 3000);
+      socket.on("message", (data) => {
+        clearTimeout(timer);
+        resolve(JSON.parse(String(data)) as { type: string; status?: string });
+        socket.close();
+      });
+      socket.on("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+    expect(frame).toMatchObject({ type: "replay", status: "running" });
   });
 
   it("refuses a prompt when the key is missing", async () => {
@@ -509,7 +555,7 @@ describe("gateway", () => {
     await fetch(`http://127.0.0.1:${port}/api/config`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ workspaceRoot: workspace }),
+      body: JSON.stringify({ workspaceRoot: workspace, cursorBin: `node ${fixture}` }),
     });
     const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
       res.json(),

@@ -200,7 +200,7 @@ export const agentIdSchema = z.enum(AGENT_IDS);
 export const configBodySchema = z.object({
   workspaceRoot: z.string().max(4096),
   agentId: agentIdSchema.optional(),
-  cursorBin: z.string().max(500).optional().default(""),
+  cursorBin: z.string().max(500).optional(),
   model: z.string().max(100).optional().default(""),
 });
 

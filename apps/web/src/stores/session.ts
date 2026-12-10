@@ -14,9 +14,11 @@ import {
   type ConfigResponse,
   type HealthResponse,
   type SessionResponse,
+  type SessionStatus,
   type SessionSummary,
   type TokenUsage,
 } from "@oh-my-cursor/protocol";
+import { statusAfterReplay } from "../replayStatus";
 import {
   addKey,
   ApiError,
@@ -120,14 +122,13 @@ export const useSessionStore = defineStore("session", () => {
       if (socket !== next) return;
       const frame = JSON.parse(String(message.data)) as {
         type: string;
+        status?: SessionStatus;
         blocks?: Block[];
         event?: AgentEvent;
       };
       if (frame.type === "replay" && frame.blocks) {
         applyBlocks(frame.blocks);
-        const errored = frame.blocks.some((block) => block.kind === "event" && block.event.type === "session.error");
-        const finished = frame.blocks.some((block) => block.kind === "event" && block.event.type === "session.finished");
-        applyStatus(finished ? (errored ? "error" : "done") : status.value);
+        applyStatus(statusAfterReplay(frame.blocks, frame.status));
         return;
       }
       if (frame.type !== "event" || !frame.event) return;

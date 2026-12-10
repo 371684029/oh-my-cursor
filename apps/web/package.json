@@ -12,7 +12,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "dependencies": {
-    "@oh-my-cursor/protocol": "*",
+    "@oh-my-cursor/protocol": "workspace:*",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "lucide-vue-next": "^0.544.0",
