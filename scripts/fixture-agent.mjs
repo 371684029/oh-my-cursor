@@ -81,6 +81,60 @@ async function runPrompt(id, params) {
     process.stderr.write("Error: unauthenticated API key\n");
     process.exit(1);
   }
+  if (mode === "acp-files") {
+    chunk("已收到：");
+    chunk(prompt);
+    notify("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "diff-1",
+        name: "apply_patch",
+        title: "修改 src/app.ts",
+        kind: "edit",
+        status: "completed",
+        locations: [{ path: "src/other.ts" }],
+        content: [{ type: "diff", path: "src/app.ts", oldText: "旧", newText: "新" }],
+      },
+    });
+    notify("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "diff-1",
+        status: "completed",
+        locations: [{ path: "src/other.ts" }],
+      },
+    });
+    tool("str-1", "StrReplace", { path: "notes.txt", old_string: "第一行", new_string: "改过的第一行" }, {});
+    notify("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "path-1",
+        name: "customEdit",
+        title: "改 README",
+        kind: "edit",
+        status: "completed",
+        locations: [{ path: "README.md" }],
+      },
+    });
+    notify("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "read-1",
+        name: "read",
+        title: "读文件",
+        kind: "read",
+        status: "completed",
+        locations: [{ path: "secret.txt" }],
+      },
+    });
+    chunk("。");
+    reply(id, { stopReason: "end_turn" });
+    return;
+  }
   chunk("已收到：");
   chunk(prompt);
   const permission = await request("session/request_permission", {

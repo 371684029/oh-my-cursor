@@ -8,7 +8,7 @@
 |:---:|:---:|:---:|
 | ![Diff](./docs/screenshot_1_2_diff.png) | ![终端](./docs/screenshot_1_2_terminal.png) | ![日志](./docs/screenshot_1_2_logs.png) |
 
-**2.0.0**：编码内核改为 Agent Client Protocol 稳定 v1。设置里选择 Cursor、grok build、OpenCode、Claude 或 Codex，网关作为 Client 用 stdio 连接该代理。对话、计划、Diff 和终端页面保持原样。详见 [2.0.0 规划](./docs/2.0.0-planning.md)。
+**2.0.0**：编码内核改为 Agent Client Protocol 稳定 v1。设置里选择 Cursor、grok build、OpenCode、Claude 或 Codex，网关作为 Client 用 stdio 连接该代理。对话、计划、Diff 和终端仍是原来的页面。代理改文件时，对话和会话 Diff 按下面「文件改动」一节记录。详见 [2.0.0 规划](./docs/2.0.0-planning.md)。
 
 **1.2.0**：全站切换 Cursor 风格中性石墨深色视觉体系，重构静默顶栏与可折叠侧栏（`⌘B`），新增 `⌘K` 轻量命令面板、对话空态迎宾工作区、收敛式输入舱（模式下拉 + `Shift+Tab` + 圆形发送按钮）、工具执行单行时间线、Markdown 代码块一键复制，以及 Diff 左右双栏审阅与行号列。网关默认只听 `127.0.0.1:8787`，不再信任请求自带的 `X-Forwarded-*`。详见 [1.2.0 规划](./docs/1.2.0-planning.md)。
 
@@ -108,7 +108,7 @@ export CURSOR_API_KEYS='key-a,key-b'
 | 页面 | 路径 | 做什么 |
 |------|------|--------|
 | 日志 | `/logs`、`/logs/:sessionId` | 运行记录。复制对话、导出 JSON |
-| Diff | `/diff`、`/diff/:sessionId` | 分支 diff 与会话 diff，增删行用红绿字 |
+| Diff | `/diff`、`/diff/:sessionId` | 左边是仓库里的 git diff。带会话 id 时看这一轮代理改过的文件。规则见下方「文件改动」 |
 | grok 配置 | `/grok-config` | 编辑 `~/.grok/config.toml` |
 | 计划 | `/plans`、`/plans/:id` | 记录、预览、修改、作废、按此执行 |
 | 终端 | `/terminal` | 在当前仓库里执行命令。点「新终端」可开多个，各自保留输出；一个在跑时另一个仍可输入 |
@@ -118,6 +118,20 @@ export CURSOR_API_KEYS='key-a,key-b'
 以后新增的记录或管理页按同一方式做：独立路由、从顶栏进入、列表带会话 id。不要在对话主区域用面板、抽屉或弹层来承载这些记录。
 
 设置在 `/settings`，和上面这些页一样在当前窗口打开。侧栏底部和 `⌘K` 都能进去。grok 的完整 toml 仍在 `/grok-config`，从设置页进入。
+
+## 文件改动
+
+代理在一轮对话里调用工具改文件时，这条回复下面会列出文件。顶栏「Diff」带上当前会话后，看到的是同一份。
+
+页面按代理这次回报的内容决定有没有逐行：
+
+1. 工具结果里有 ACP 的 `type: "diff"`，并带上路径、改前正文、改后正文。页面逐行标红绿。Cursor 以外的代理只要按这个格式发，就能看到行。
+2. 没有这份内容时，工具名是 `writeToolCall`、`editToolCall`、`deleteToolCall`，或者 `Write`、`Edit`、`StrReplace`、`apply_patch`。页面从参数里的路径和 `old_string` / `new_string` 算出行。
+3. 名字对不上，也没有正文，但工具种类是编辑、删除或移动，并且带了路径。页面只列出文件名，行是空的。
+
+读文件、搜索、跑命令不会出现在这里。同一次工具调用先报进行中、再报完成，也只记一条。代理不给改前、改后的正文时，这里画不出行。
+
+Diff 页不带会话 id 时，读的是当前仓库的 `git diff`，和上面这条无关。
 
 ## 同一个窗口
 

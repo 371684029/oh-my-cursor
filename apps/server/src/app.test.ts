@@ -952,6 +952,48 @@ describe("gateway", () => {
     expect(sessionDiff.files.map((file) => file.op)).toEqual(["create", "modify", "delete"]);
   });
 
+  it("records an ACP content diff once, a renamed edit, and a path-only edit", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "acp-files";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace, cursorBin: `node ${fixture}` }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?sessionId=${created.id}`);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    const done = new Promise<void>((resolve) => {
+      socket.on("message", (data) => {
+        const frame = JSON.parse(String(data)) as { type: string; event?: { type: string } };
+        if (frame.type === "event" && frame.event?.type === "session.finished") resolve();
+      });
+    });
+    await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "改三个文件" }),
+    });
+    await done;
+    socket.close();
+    const sessionDiff = (await fetch(`http://127.0.0.1:${port}/api/diff/session/${created.id}`).then((res) =>
+      res.json(),
+    )) as { files: Array<{ path: string; op: string; lines: Array<{ kind: string; text: string }> }> };
+    expect(sessionDiff.files.map((file) => file.path)).toEqual(["src/app.ts", "notes.txt", "README.md"]);
+    expect(sessionDiff.files[0]?.lines.map((line) => line.text)).toEqual(["旧", "新"]);
+    expect(sessionDiff.files[1]?.lines.map((line) => line.kind)).toEqual(["del", "add"]);
+    expect(sessionDiff.files[2]?.lines).toEqual([]);
+    expect(sessionDiff.files.some((file) => file.path === "secret.txt")).toBe(false);
+    expect(sessionDiff.files.some((file) => file.path === "src/other.ts")).toBe(false);
+  });
+
   it("stores a successful plan and executes that saved body", async () => {
     process.env.CURSOR_API_KEY = secret;
     process.env.CURSOR_CLI_BIN = `node ${fixture}`;
