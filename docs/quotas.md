@@ -1,5 +1,7 @@
 # 额度与签到
 
+打开应用后点顶栏「额度」。同一套 5 步写在页面上，按「做完的标志」逐项做即可。下面是同一份步骤，方便不打开页面时查阅。
+
 `/quotas` 上的第三方积分不向 DSH 的编码对话进程查询，也不自己登录 CodeArts、CodeBuddy、TRAE 等平台。
 
 | | 是什么 | 和额度页的关系 |
@@ -9,27 +11,13 @@
 
 oh-my-cursor 不保存各平台的令牌或 Cookie。登录只在 Jet Hub 的设置页完成。
 
-## 先装好 DSH 和插件
+## 页面上的 5 步
 
-1. 安装并启动 DSH。Web 界面默认听 `127.0.0.1:8123`。换端口时设置 `DSH_PORT`，主机保持本机，不要改成别的机器。
-2. 安装 Jet Hub。桌面端：
-
-   ```bash
-   dsh plugin add dsh-providers-hub
-   ```
-
-   已经开着 DSH Web 时：
-
-   ```bash
-   dsh plugin --profile web add dsh-providers-hub
-   ```
-
-   仓库在 <https://gitee.com/iJetLi/deepseek-harness-codearts>，GitHub 镜像是 `iJetLi/dsh-providers-hub`。插件不注册斜杠命令，装好后在 DSH 里打开「Jet Hub」，或「设置 → 插件 → Jet Hub」。
-3. 在 Jet Hub 里至少登录一个平台账号。没有账号时，额度页把该平台标成「未接入」，不会把它算进「今日可领」，也不会假装领取成功。
-4. 确认 DSH 仍在本机 8123（或你设置的 `DSH_PORT`）上。OpenAI 网关端口 8326 不是签到接口。
-5. 打开 oh-my-cursor 的 `/quotas`，点「刷新同步」，再点「领取」或「一键领取全部」。
-
-数据目录默认是 `$DSH_HOME`，没设置时是 `~/.dsh`。额度页上的「快照目录」可以改成别的绝对路径，留空则回到默认。
+1. **安装并打开 DSH。** 做完的标志：浏览器能打开 `http://127.0.0.1:8123`。换端口时设置 `DSH_PORT`，主机保持 `127.0.0.1`。8326 不是签到端口。
+2. **安装插件 Jet Hub。** 包名 `dsh-providers-hub`。桌面版执行 `dsh plugin add dsh-providers-hub`。已经开着 DSH 网页时执行 `dsh plugin --profile web add dsh-providers-hub`。做完的标志：在 DSH 里能打开「Jet Hub」（或「设置 → 插件 → Jet Hub」）。插件没有斜杠命令。仓库在 <https://gitee.com/iJetLi/deepseek-harness-codearts>，GitHub 镜像是 `iJetLi/dsh-providers-hub`。
+3. **在 Jet Hub 里登录平台。** 账号密码只填在插件里。做完的标志：回到额度页点「刷新同步」，右上角变成「已读到余额」。没有账号的平台显示「未接入」，不算「今日可领」。
+4. **对一下数据目录。** 点「快照目录」。留空使用 `$DSH_HOME`，没设置时是 `~/.dsh`。余额文件是其中的 `jet-hub/cache/balance-readings.json`。做完的标志：刷新后不再显示「目录里没有快照」。
+5. **回到本页再领取。** 先「刷新同步」，再点某一行的「领取」或右上角「一键领取全部」。做完的标志：插件确认后那一行变成「今日已领」。ZCode 要验证码，一键领取会跳过；点「交给插件」时插件可能打开浏览器。
 
 ## 领取时实际发生什么
 

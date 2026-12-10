@@ -4,6 +4,7 @@ import { deriveConnectionState } from "./connection";
 import { mergeDraftText } from "./draftBridge";
 import { renderMarkdown } from "./markdown";
 import { parseTerminalFrame } from "./terminalSocket";
+import { QUOTA_GUIDE_STEPS, QUOTA_GUIDE_TERMS } from "./quotaGuide";
 import { statusAfterReplay } from "./replayStatus";
 import { transcriptFromBlocks } from "./transcript";
 
@@ -128,6 +129,28 @@ describe("statusAfterReplay", () => {
   it("treats a user message after an older finish as still running", () => {
     expect(statusAfterReplay([finished, user])).toBe("running");
     expect(statusAfterReplay([user, finished])).toBe("done");
+  });
+});
+
+describe("quota guide", () => {
+  it("lists the five install steps and the two plugin commands", () => {
+    expect(QUOTA_GUIDE_STEPS.map((step) => step.title)).toEqual([
+      "安装并打开 DSH",
+      "安装插件 Jet Hub",
+      "在 Jet Hub 里登录平台",
+      "对一下数据目录",
+      "回到本页再领取",
+    ]);
+    expect(QUOTA_GUIDE_STEPS[1]?.commands?.map((command) => command.text)).toEqual([
+      "dsh plugin add dsh-providers-hub",
+      "dsh plugin --profile web add dsh-providers-hub",
+    ]);
+    const text = JSON.stringify({ steps: QUOTA_GUIDE_STEPS, terms: QUOTA_GUIDE_TERMS });
+    expect(text).toContain("127.0.0.1:8123");
+    expect(text).toContain("8326");
+    expect(text).toContain("未接入");
+    expect(text).toContain("连不上本机 DSH");
+    expect(text).toContain("交给插件");
   });
 });
 
