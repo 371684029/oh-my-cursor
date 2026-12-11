@@ -17,7 +17,7 @@ export interface AgentLaunch {
 interface AgentSpec {
   bin: string;
   authenticate: boolean;
-  args(model: string): string[];
+  args(): string[];
 }
 
 const SPECS: Record<AgentId, AgentSpec> = {
@@ -25,7 +25,7 @@ const SPECS: Record<AgentId, AgentSpec> = {
   grok: {
     bin: "grok",
     authenticate: true,
-    args: (model) => (model ? ["agent", "--always-approve", "--model", model, "stdio"] : ["agent", "--always-approve", "stdio"]),
+    args: () => ["agent", "stdio"],
   },
   opencode: { bin: "opencode", authenticate: false, args: () => ["acp"] },
   claude: { bin: "claude-agent-acp", authenticate: false, args: () => [] },
@@ -48,11 +48,10 @@ export function launchAgent(config: { agentId: AgentId; cursorBin: string; model
   const override = config.cursorBin.trim() || fromEnv || spec.bin;
   const parts = tokenizeCommand(override);
   const cmd = parts[0] || spec.bin;
-  const model = config.model.trim();
   return {
     agentId: config.agentId,
     cmd,
-    args: [...parts.slice(1), ...spec.args(model)],
+    args: [...parts.slice(1), ...spec.args()],
     authenticate: spec.authenticate,
   };
 }

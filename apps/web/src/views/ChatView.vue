@@ -23,7 +23,6 @@ import { ApiError, listFiles, listPlans } from "../api";
 import DiffFileList from "../components/DiffFileList.vue";
 import { consumePendingDraft, mergeDraftText, PENDING_DRAFT_KEY } from "../draftBridge";
 import { renderMarkdown } from "../markdown";
-import { readRecentModels } from "../recentModels";
 import { useSessionStore } from "../stores/session";
 
 const store = useSessionStore();
@@ -35,9 +34,7 @@ const scroller = ref<HTMLElement | null>(null);
 const autoFollow = ref(true);
 const imageInput = ref<HTMLInputElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
-const modelDraft = ref("");
 const expandedTools = ref<Set<string>>(new Set());
-const recentModels = ref(readRecentModels());
 const sessionPlans = ref<PlanSummary[]>([]);
 const modeMenuOpen = ref(false);
 const modePopoverRef = ref<HTMLElement | null>(null);
@@ -108,14 +105,6 @@ const repoName = computed(() => {
 });
 
 const currentModeMeta = computed(() => modes.find((item) => item.id === store.mode) ?? modes[0]!);
-
-watch(
-  () => store.config?.model,
-  (value) => {
-    modelDraft.value = value ?? "";
-  },
-  { immediate: true },
-);
 
 const canSend = computed(
   () => !store.busy && (draft.value.trim().length > 0 || store.mode === "review" || store.pending.length > 0),
@@ -277,10 +266,6 @@ async function onMarkdownClick(event: MouseEvent): Promise<void> {
   }
 }
 
-async function saveModel(): Promise<void> {
-  await store.saveModel(modelDraft.value);
-  recentModels.value = readRecentModels();
-}
 
 function mentionQuery(text: string): string | null {
   const match = /(?:^|\s)@([^\s@]*)$/.exec(text);
@@ -524,6 +509,10 @@ function modeLabel(mode: ChatMode | undefined): string {
           <p v-if="item.text" class="plain">{{ item.text }}</p>
         </template>
 
+        <template v-else-if="item.role === 'notice'">
+          <p class="notice-line" data-testid="session-notice">{{ item.text }}</p>
+        </template>
+
         <template v-else-if="item.role === 'assistant'">
           <div v-if="item.tools.length" class="tool-timeline" aria-label="工具执行步骤">
             <div v-for="tool in item.tools" :key="tool.id" class="tool-step" :class="tool.status">
@@ -640,21 +629,6 @@ function modeLabel(mode: ChatMode | undefined): string {
                 </div>
               </div>
             </div>
-
-            <label class="model-inline">
-              <span class="sr">模型</span>
-              <input
-                v-model="modelDraft"
-                class="model"
-                placeholder="默认模型"
-                aria-label="模型"
-                list="recent-models"
-                @blur="saveModel"
-              />
-              <datalist id="recent-models">
-                <option v-for="name in recentModels" :key="name" :value="name" />
-              </datalist>
-            </label>
           </div>
 
           <div class="bar-right">
@@ -1143,36 +1117,10 @@ textarea:focus {
   font-size: 11px;
 }
 
-.model-inline {
-  display: flex;
-  align-items: center;
-}
-
-.sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
-
-.model {
-  width: 11.5rem;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
-}
-
-.model:hover,
-.model:focus {
-  border-color: var(--bg-divider);
-  background: var(--bg-main);
-  color: var(--text);
+.notice-line {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
 }
 
 .send-circle,

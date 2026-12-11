@@ -21,6 +21,7 @@ import { attachmentResponseHeaders, type attachmentStore } from "../attachments.
 import { branchDiffFiles, commitStaged, discardFile, GitActionError, stageFiles, unstageFiles } from "../gitDiff.js";
 import type { planStore } from "../plans.js";
 import { composePrompt } from "../prompt.js";
+import { readPromptImage, type PromptImage } from "../promptImages.js";
 import { launchAgent } from "../agentRegistry.js";
 import { redact } from "../redact.js";
 import type { SessionRunner } from "../sessionRunner.js";
@@ -221,13 +222,20 @@ export function createSessionRouter(deps: {
       mediaType,
       bytes,
     }));
+    const images: PromptImage[] = [];
+    const pathAttachments: Array<{ name: string; kind: "image" | "file"; path: string }> = [];
+    for (const file of files) {
+      const image = readPromptImage(file);
+      if (image) images.push(image);
+      else pathAttachments.push({ name: file.name, kind: file.kind, path: file.path });
+    }
     const mode: ChatMode = parsed.data.mode;
     const visible = redact(parsed.data.text, secrets());
     const prompt = await composePrompt({
       text: visible,
       mode,
       workspace,
-      attachments: files.map((item) => ({ name: item.name, kind: item.kind, path: item.path })),
+      attachments: pathAttachments,
     });
     const shown = visible || (mode === "review" ? "代码审查" : metas[0]?.name || "");
     session.blocks.push({ kind: "user", text: shown, mode, attachments: metas });
@@ -248,7 +256,7 @@ export function createSessionRouter(deps: {
       },
       { immediate: true },
     );
-    runner.beginRun(session, prompt, keys, 0, mode);
+    runner.beginRun(session, prompt, keys, 0, mode, undefined, images);
     res.json({ ok: true, sessionId: session.id });
   });
 

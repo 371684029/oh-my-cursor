@@ -5,6 +5,7 @@ import {
   contextLimit,
   formatContextShare,
   formatTokenCount,
+  formatWindow,
   formatUsageBrief,
   type AgentEvent,
   type AgentId,
@@ -38,7 +39,6 @@ import {
   uploadAttachment,
 } from "../api";
 import { deriveConnectionState } from "../connection";
-import { rememberModel } from "../recentModels";
 import { downloadSessionJson, transcriptFromBlocks } from "../transcript";
 
 const STORAGE_KEY = "oh-my-cursor-session";
@@ -56,6 +56,7 @@ export const useSessionStore = defineStore("session", () => {
   const wsNotice = ref("");
   const usageTotals = ref<TokenUsage | null>(null);
   const lastUsage = ref<TokenUsage | null>(null);
+  const contextWindow = ref<{ used: number; size: number } | null>(null);
   let socket: WebSocket | null = null;
   let reconnectTimer = 0;
   let reconnectDelay = 1000;
@@ -84,6 +85,11 @@ export const useSessionStore = defineStore("session", () => {
       usageTotals.value = usageBlock.event.totals;
       lastUsage.value = usageBlock.event.turn;
     }
+    const contextBlock = [...nextBlocks].reverse().find((block) => block.kind === "event" && block.event.type === "context.reported");
+    contextWindow.value =
+      contextBlock && contextBlock.kind === "event" && contextBlock.event.type === "context.reported"
+        ? { used: contextBlock.event.used, size: contextBlock.event.size }
+        : null;
   }
 
   function scheduleReconnect(id: string): void {
@@ -136,6 +142,9 @@ export const useSessionStore = defineStore("session", () => {
       if (frame.event.type === "usage.reported") {
         usageTotals.value = frame.event.totals;
         lastUsage.value = frame.event.turn;
+      }
+      if (frame.event.type === "context.reported") {
+        contextWindow.value = { used: frame.event.used, size: frame.event.size };
       }
       if (frame.event.type === "session.error") applyStatus("error");
       if (frame.event.type === "session.finished") {
@@ -195,6 +204,7 @@ export const useSessionStore = defineStore("session", () => {
     title.value = "未命名";
     usageTotals.value = null;
     lastUsage.value = null;
+    contextWindow.value = null;
     wsNotice.value = "";
     applyStatus("idle");
     remember(null);
@@ -314,19 +324,6 @@ export const useSessionStore = defineStore("session", () => {
     await refresh();
   }
 
-  async function saveModel(model: string): Promise<void> {
-    const current = config.value;
-    if (!current) return;
-    const trimmed = model.trim();
-    await saveConfig({
-      workspaceRoot: current.workspaceRoot,
-      agentId: current.agentId,
-      cursorBin: current.cursorBin,
-      model: trimmed,
-    });
-    rememberModel(trimmed);
-  }
-
   async function renameSession(id: string, next: string): Promise<void> {
     const trimmed = next.trim();
     if (!trimmed) return;
@@ -343,18 +340,25 @@ export const useSessionStore = defineStore("session", () => {
   const usageLine = computed(() => {
     const parts: string[] = [];
     if (usageTotals.value) parts.push(`用量 ${formatUsageBrief(usageTotals.value)}`);
-    const input = lastUsage.value?.inputTokens ?? 0;
-    const limit = contextLimit(config.value?.model ?? "");
-    const share = formatContextShare(config.value?.model ?? "", input);
-    if (limit && input > 0 && share) {
-      const size = limit % 10_000 === 0 ? `${limit / 10_000}万` : formatTokenCount(limit);
-      parts.push(`窗口 ${formatTokenCount(input)} / ${size}（${share}，近似）`);
+    const reported = contextWindow.value ? formatWindow(contextWindow.value.used, contextWindow.value.size) : null;
+    if (reported) {
+      parts.push(reported.label);
+    } else {
+      const input = lastUsage.value?.inputTokens ?? 0;
+      const limit = contextLimit("");
+      const share = formatContextShare("", input);
+      if (limit && input > 0 && share) {
+        const size = limit % 10_000 === 0 ? `${limit / 10_000}万` : formatTokenCount(limit);
+        parts.push(`窗口 ${formatTokenCount(input)} / ${size}（${share}，近似）`);
+      }
     }
     return parts.join(" · ");
   });
   const usagePercent = computed<number | null>(() => {
+    const reported = contextWindow.value ? formatWindow(contextWindow.value.used, contextWindow.value.size) : null;
+    if (reported) return reported.percent;
     const input = lastUsage.value?.inputTokens ?? 0;
-    const limit = contextLimit(config.value?.model ?? "");
+    const limit = contextLimit("");
     if (!limit || input <= 0) return null;
     return Math.min(100, Math.max(1, Math.round((input / limit) * 100)));
   });
@@ -397,7 +401,6 @@ export const useSessionStore = defineStore("session", () => {
     selectAgent,
     saveKey,
     deleteKey,
-    saveModel,
     renameTitle,
     renameSession,
   };

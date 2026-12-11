@@ -16,14 +16,12 @@ describe("launchAgent", () => {
     });
     expect(launchAgent({ agentId: "grok", cursorBin: "", model: "grok-build" })).toMatchObject({
       cmd: "grok",
-      args: ["agent", "--always-approve", "--model", "grok-build", "stdio"],
+      args: ["agent", "stdio"],
       authenticate: true,
     });
-    expect(launchAgent({ agentId: "grok", cursorBin: "grok", model: "" }).args).toEqual([
-      "agent",
-      "--always-approve",
-      "stdio",
-    ]);
+    expect(launchAgent({ agentId: "grok", cursorBin: "grok", model: "" }).args).toEqual(["agent", "stdio"]);
+    expect(launchAgent({ agentId: "grok", cursorBin: "", model: "grok-build" }).args.join(" ")).not.toContain("--model");
+    expect(launchAgent({ agentId: "grok", cursorBin: "", model: "" }).args.join(" ")).not.toContain("--always-approve");
     expect(launchAgent({ agentId: "opencode", cursorBin: "", model: secret })).toMatchObject({
       cmd: "opencode",
       args: ["acp"],

@@ -12,7 +12,7 @@ export interface AgentChoice {
 
 export const AGENT_CHOICES: readonly AgentChoice[] = [
   { id: "cursor", label: "Cursor", defaultCommand: "agent", fixedArgs: "acp" },
-  { id: "grok", label: "grok build", defaultCommand: "grok", fixedArgs: "agent --always-approve [--model 模型名] stdio" },
+  { id: "grok", label: "grok build", defaultCommand: "grok", fixedArgs: "agent stdio" },
   { id: "opencode", label: "OpenCode", defaultCommand: "opencode", fixedArgs: "acp" },
   { id: "claude", label: "Claude", defaultCommand: "claude-agent-acp", fixedArgs: "" },
   { id: "codex", label: "Codex", defaultCommand: "codex-acp", fixedArgs: "" },

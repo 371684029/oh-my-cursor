@@ -9,13 +9,7 @@ import {
 } from "@oh-my-cursor/protocol";
 import { agentNeedsGatewayAuth, launchAgent } from "../agentRegistry.js";
 import { listWorkspaceFiles } from "../files.js";
-import {
-  grokConfigPath,
-  PROVIDER_LOGICAL_NAME,
-  readGrokConfigFile,
-  validateTomlStructure,
-  writeGrokConfigFile,
-} from "../grokConfig.js";
+import { grokConfigPath, readGrokConfigFile, validateTomlStructure, writeGrokConfigFile } from "../grokConfig.js";
 import type { KeyPool } from "../keys.js";
 import type { providerStore } from "../provider.js";
 import type { SessionRunner } from "../sessionRunner.js";
@@ -83,14 +77,9 @@ export function createConfigRouter(deps: {
     }
     const current = configs.read();
     const cursorBin = (parsed.data.cursorBin !== undefined ? parsed.data.cursorBin : current.cursorBin).trim();
-    const model = parsed.data.model.trim();
     const agentId = parsed.data.agentId ?? current.agentId;
     const known = secrets();
-    if (
-      /[\0\r\n]/.test(cursorBin) ||
-      /[\0\r\n]/.test(model) ||
-      known.some((secret) => cursorBin.includes(secret) || model.includes(secret))
-    ) {
+    if (/[\0\r\n]/.test(cursorBin) || known.some((secret) => cursorBin.includes(secret))) {
       sendJson(res, 400, { message: "配置无效" });
       return;
     }
@@ -99,7 +88,7 @@ export function createConfigRouter(deps: {
       sendJson(res, 400, { message: "仓库路径无效" });
       return;
     }
-    const config = { workspaceRoot, agentId, cursorBin, model, approval: "force" as const };
+    const config = { workspaceRoot, agentId, cursorBin, model: "", approval: "force" as const };
     configs.write(config);
     res.json(published(config));
   });
@@ -166,8 +155,7 @@ export function createConfigRouter(deps: {
     if (data.enabled) {
       const current = configs.read();
       const cursorBin = current.cursorBin.trim() || "grok";
-      const model = current.model.trim() || PROVIDER_LOGICAL_NAME;
-      configs.write({ ...current, agentId: "grok", cursorBin, model, approval: "force" });
+      configs.write({ ...current, agentId: "grok", cursorBin, model: "", approval: "force" });
     }
     res.json(providers.publish());
   });

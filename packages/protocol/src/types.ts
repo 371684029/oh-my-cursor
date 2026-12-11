@@ -20,6 +20,8 @@ export type AgentEvent =
     }
   | { type: "session.error"; message: string; code?: string }
   | { type: "usage.reported"; turn: TokenUsage; totals: TokenUsage; durationMs?: number }
+  | { type: "context.reported"; used: number; size: number }
+  | { type: "notice"; severity: string; title: string; description?: string }
   | { type: "plan.created"; planId: string }
   | { type: "session.finished"; exitCode: number };
 
@@ -170,7 +172,7 @@ export interface ViewFile {
 
 export interface ViewItem {
   id: string;
-  role: "user" | "assistant" | "error";
+  role: "user" | "assistant" | "error" | "notice";
   text: string;
   tools: ViewTool[];
   files: ViewFile[];

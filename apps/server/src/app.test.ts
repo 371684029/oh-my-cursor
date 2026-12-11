@@ -126,7 +126,7 @@ describe("gateway", () => {
       workspaceRoot: workspace,
       agentId: "grok",
       cursorBin: "",
-      model: "composer-test",
+      model: "",
       approval: "force",
       keys: [],
     });
@@ -245,14 +245,7 @@ describe("gateway", () => {
     const spawnCall = running?.spawns[0];
     expect(spawnCall?.cwd).toBe(workspace);
     expect(spawnCall?.envHasKey).toBe(true);
-    expect(spawnCall?.args).toEqual([
-      fixture,
-      "agent",
-      "--always-approve",
-      "--model",
-      "composer-test",
-      "stdio",
-    ]);
+    expect(spawnCall?.args).toEqual([fixture, "agent", "stdio"]);
     expect(spawnCall?.args.join(" ")).not.toContain(secret);
     expect(frames.some((frame) => frame.type === "event" && frame.event?.type === "assistant.delta")).toBe(true);
   });
@@ -656,7 +649,7 @@ describe("gateway", () => {
       )) as SessionResponse;
       return session.status === "done";
     });
-    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "--always-approve", "stdio"]);
+    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "stdio"]);
     expect(running?.spawns[0]?.args.join(" ")).not.toContain(secret);
     const plannedSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
     expect(plannedSession).toContain("请先给出计划，先不要改文件。");
@@ -708,7 +701,7 @@ describe("gateway", () => {
       )) as SessionResponse;
       return session.status === "done";
     });
-    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "--always-approve", "stdio"]);
+    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "stdio"]);
     const goalSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
     expect(goalSession).toContain("目标：把登录改成中文");
     expect(goalSession).not.toContain("/goal");
@@ -755,7 +748,7 @@ describe("gateway", () => {
       )) as SessionResponse;
       return session.status === "done";
     });
-    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "--always-approve", "stdio"]);
+    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "stdio"]);
     const debugSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
     expect(debugSession).toContain("现象：测试 401");
     expect(debugSession).not.toContain("/debug");
@@ -1055,7 +1048,7 @@ describe("gateway", () => {
     };
     expect(after.status).toBe("done");
     expect(running?.spawns).toHaveLength(1);
-    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "--always-approve", "stdio"]);
+    expect(running?.spawns[0]?.args).toEqual([fixture, "agent", "stdio"]);
     const executedSession = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
     expect(executedSession).toContain("请按下面的计划执行");
     expect(executedSession).toContain("1. 改表单");
@@ -1066,6 +1059,222 @@ describe("gateway", () => {
     });
     expect(blocked.status).toBe(409);
     socket.close();
+  });
+
+  it("prefixes history only after the agent process starts again", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "echo-exit";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const first = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "第一句" }),
+    });
+    expect(first.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+    const opened = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(opened).not.toContain("进程刚启动");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    const second = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "第二句" }),
+    });
+    expect(second.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.blocks.filter((block) => block.kind === "user").length === 2 && session.status === "done";
+    });
+    expect(running?.spawns).toHaveLength(2);
+    const resumed = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(resumed).toContain("进程刚启动");
+    expect(resumed).toContain("用户：第一句");
+    expect(resumed).toContain("用户现在说：");
+  });
+
+  it("keeps the second prompt on the same process free of the history prefix", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "echo";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    for (const text of ["甲", "乙"]) {
+      const posted = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      expect(posted.status).toBe(200);
+      await waitFor(async () => {
+        const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+          res.json(),
+        )) as SessionResponse;
+        return session.status === "done" && session.blocks.some((block) => block.kind === "user" && block.text === text);
+      });
+    }
+    expect(running?.spawns).toHaveLength(1);
+    const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const replies = blocksToView(session.blocks).filter((item) => item.role === "assistant");
+    expect(replies[1]?.text).toBe("乙");
+    expect(replies[1]?.text).not.toContain("进程刚启动");
+  });
+
+  it("rejects writes in review and allows them in agent mode", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "permissions";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const reviewed = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "看一下", mode: "review" }),
+    });
+    expect(reviewed.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+    const reviewText = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(reviewText).toContain("first:selected:reject");
+    expect(reviewText).toContain("second:cancelled:");
+
+    const acted = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "改一下", mode: "agent" }),
+    });
+    expect(acted.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.blocks.filter((block) => block.kind === "user").length === 2 && session.status === "done";
+    });
+    const agentText = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(agentText).toContain("first:selected:allow");
+    expect(agentText).toContain("second:selected:allow-only");
+  });
+
+  it("records usage windows, plans, and notices from the agent", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "updates";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const posted = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "做计划", mode: "plan" }),
+    });
+    expect(posted.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+    const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const view = blocksToView(session.blocks);
+    expect(view.find((item) => item.role === "notice")?.text).toContain("上下文快满了");
+    expect(session.blocks.some((block) => block.kind === "event" && block.event.type === "context.reported" && block.event.used === 1200 && block.event.size === 8000)).toBe(true);
+    const usage = session.blocks.find((block) => block.kind === "event" && block.event.type === "usage.reported");
+    expect(usage).toBeUndefined();
+    const listed = (await fetch(`http://127.0.0.1:${port}/api/plans?sessionId=${created.id}`).then((res) =>
+      res.json(),
+    )) as Array<{ id: string }>;
+    expect(listed).toHaveLength(1);
+    const detail = (await fetch(`http://127.0.0.1:${port}/api/plans/${listed[0]?.id}`).then((res) => res.json())) as {
+      body: string;
+    };
+    expect(detail.body).toContain("先改登录");
+  });
+
+  it("sends a small png as an image block", async () => {
+    process.env.CURSOR_API_KEY = secret;
+    process.env.CURSOR_CLI_BIN = `node ${fixture}`;
+    process.env.FIXTURE_MODE = "echo";
+    const port = await boot();
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const created = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
+      res.json(),
+    )) as SessionResponse;
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const body = new FormData();
+    body.set("file", new File([png], "dot.png", { type: "image/png" }));
+    const uploaded = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/attachments`, {
+      method: "POST",
+      body,
+    });
+    expect(uploaded.status).toBe(200);
+    const meta = (await uploaded.json()) as { id: string; kind: string };
+    expect(meta.kind).toBe("image");
+    const posted = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "看图", attachmentIds: [meta.id] }),
+    });
+    expect(posted.status).toBe(200);
+    await waitFor(async () => {
+      const session = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
+        res.json(),
+      )) as SessionResponse;
+      return session.status === "done";
+    });
+    const session = await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) => res.text());
+    expect(session).toContain("图片块 1");
+    expect(session).not.toContain("用户附上了这些文件");
   });
 
   it("runs a workspace command from the terminal endpoint", async () => {

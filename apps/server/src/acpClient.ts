@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
-import type { ChatMode } from "@oh-my-cursor/protocol";
-import { parseUsage, type FileDiff, type TokenUsage } from "@oh-my-cursor/protocol";
+import { parseUsage, type ChatMode, type FileDiff, type TokenUsage } from "@oh-my-cursor/protocol";
+import type { PromptImage } from "./promptImages.js";
 import { noteToolCall, type ToolTrack } from "./acpFiles.js";
 import type { AgentLaunch } from "./agentRegistry.js";
 import { terminateProcess, type SpawnFn } from "./runner.js";
@@ -20,8 +20,10 @@ export type AcpEffect =
   | { type: "tool-started"; toolCallId: string; name: string; args: unknown }
   | { type: "tool-finished"; toolCallId: string; name: string; result: unknown; files: FileDiff[] }
   | { type: "usage"; usage: TokenUsage }
+  | { type: "context"; used: number; size: number }
+  | { type: "notice"; severity: string; title: string; description?: string }
   | { type: "mode"; modeId: string }
-  | { type: "plan"; body: string };
+  | { type: "plan"; body: string; removed?: boolean };
 
 export interface AcpTurnResult {
   exitCode: number;
@@ -34,7 +36,12 @@ export interface AcpTurnResult {
 export interface AcpHandle {
   readonly child: ChildProcess;
   readonly alive: boolean;
-  prompt(input: { text: string; mode: ChatMode; onEffect: (effect: AcpEffect) => void }): Promise<AcpTurnResult>;
+  prompt(input: {
+    text: string;
+    mode: ChatMode;
+    images?: PromptImage[];
+    onEffect: (effect: AcpEffect) => void;
+  }): Promise<AcpTurnResult>;
   cancel(): void;
   kill(): void;
 }
@@ -45,11 +52,17 @@ function toolName(name: string | null | undefined, title: string | null | undefi
   return name?.trim() || "工具";
 }
 
-function allowPermission(params: acp.RequestPermissionRequest): acp.RequestPermissionResponse {
+function allowPermission(mode: ChatMode, params: acp.RequestPermissionRequest): acp.RequestPermissionResponse {
+  if (mode === "ask" || mode === "review") {
+    const reject =
+      params.options.find((item) => item.kind === "reject_once") ??
+      params.options.find((item) => item.kind === "reject_always");
+    if (!reject) return { outcome: { outcome: "cancelled" } };
+    return { outcome: { outcome: "selected", optionId: reject.optionId } };
+  }
   const option =
     params.options.find((item) => item.kind === "allow_always") ??
-    params.options.find((item) => item.kind === "allow_once") ??
-    params.options[0];
+    params.options.find((item) => item.kind === "allow_once");
   if (!option) return { outcome: { outcome: "cancelled" } };
   return { outcome: { outcome: "selected", optionId: option.optionId } };
 }
@@ -134,9 +147,10 @@ export async function openAcpAgent(options: {
     Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
     Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
   );
+  let turnMode: ChatMode = "agent";
   const connection = acp
     .client({ name: "oh-my-cursor" })
-    .onRequest(acp.methods.client.session.requestPermission, (ctx) => allowPermission(ctx.params))
+    .onRequest(acp.methods.client.session.requestPermission, (ctx) => allowPermission(turnMode, ctx.params))
     .connect(stream);
 
   let session: acp.ActiveSession;
@@ -145,7 +159,7 @@ export async function openAcpAgent(options: {
     const init = await connection.agent.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
       clientInfo: { name: "oh-my-cursor", title: "oh-my-cursor", version: "2.0.0" },
-      clientCapabilities: {},
+      clientCapabilities: { plan: {}, session: { notices: {} } },
     });
     if (init.protocolVersion !== acp.PROTOCOL_VERSION) {
       throw new Error(`ACP protocol ${init.protocolVersion} is not supported`);
@@ -201,6 +215,7 @@ export async function openAcpAgent(options: {
         return { exitCode: exitCode ?? 1, stopped: cancelRequested, sawOutput: false, failureText, spawnFailed };
       }
       cancelRequested = false;
+      turnMode = input.mode;
       let sawOutput = false;
       const wanted = desiredMode(input.mode);
       const available = session.modes?.availableModes ?? [];
@@ -221,7 +236,14 @@ export async function openAcpAgent(options: {
         return { exitCode: 0, stopped: true, sawOutput, failureText, spawnFailed: false };
       }
 
-      const pending = session.prompt(input.text);
+      const images = input.images ?? [];
+      const pending =
+        images.length === 0
+          ? session.prompt(input.text)
+          : session.prompt([
+              { type: "text", text: input.text },
+              ...images.map((image) => ({ type: "image" as const, mimeType: image.mimeType, data: image.data })),
+            ]);
       let response: acp.PromptResponse | undefined;
       while (!response) {
         let message: { kind: "msg"; value: acp.ActiveSessionMessage } | { kind: "exit"; code: number };
@@ -256,7 +278,13 @@ export async function openAcpAgent(options: {
       const usage = parseUsage({ usage: response._meta?.usage });
       if (usage) input.onEffect({ type: "usage", usage });
       const stopped = cancelRequested || response.stopReason === "cancelled";
-      const exit = stopped || response.stopReason === "end_turn" || response.stopReason === "max_tokens" ? 0 : 1;
+      const exit =
+        stopped ||
+        response.stopReason === "end_turn" ||
+        response.stopReason === "max_tokens" ||
+        response.stopReason === "refusal"
+          ? 0
+          : 1;
       if (exit !== 0 && !failureText.trim()) failureText += response.stopReason;
       return { exitCode: exit, stopped, sawOutput, failureText, spawnFailed: false };
     },
@@ -281,6 +309,28 @@ function emitUpdate(
   if (update.sessionUpdate === "plan") {
     onEffect({ type: "plan", body: planBody(update.entries) });
     return false;
+  }
+  if (update.sessionUpdate === "plan_update") {
+    const plan = update.plan;
+    onEffect({ type: "plan", body: plan.type === "markdown" ? plan.content : planBody(plan.entries) });
+    return false;
+  }
+  if (update.sessionUpdate === "plan_removed") {
+    onEffect({ type: "plan", body: "", removed: true });
+    return false;
+  }
+  if (update.sessionUpdate === "usage_update") {
+    onEffect({ type: "context", used: update.used, size: update.size });
+    return false;
+  }
+  if (update.sessionUpdate === "notice") {
+    onEffect({
+      type: "notice",
+      severity: update.severity,
+      title: update.title,
+      description: update.description ?? undefined,
+    });
+    return true;
   }
   if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
     const noted = noteToolCall(knownTools, update);

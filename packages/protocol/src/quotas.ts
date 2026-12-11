@@ -114,7 +114,7 @@ export const QUOTA_PROVIDERS: readonly QuotaProviderDescriptor[] = Object.freeze
     vendor: "xAI / 第三方网关",
     category: "acp_agent",
     acpAgentId: "grok",
-    acpCommandHint: "grok agent --always-approve stdio",
+    acpCommandHint: "grok agent stdio",
     unit: "tokens",
     capabilities: caps({ balance: true }),
     note: "复用 ~/.grok/config.toml 与网关密钥，记录会话上下文用量",

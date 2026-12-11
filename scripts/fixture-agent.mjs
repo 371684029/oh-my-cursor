@@ -81,6 +81,52 @@ async function runPrompt(id, params) {
     process.stderr.write("Error: unauthenticated API key\n");
     process.exit(1);
   }
+  if (mode === "echo" || mode === "echo-exit") {
+    const blocks = Array.isArray(params?.prompt) ? params.prompt : [];
+    const text = blocks.map((block) => (block?.type === "text" ? block.text : "")).join("");
+    const images = blocks.filter((block) => block?.type === "image").length;
+    chunk(text);
+    if (images > 0) chunk(`\n图片块 ${images}`);
+    reply(id, { stopReason: "end_turn" });
+    if (mode === "echo-exit") setTimeout(() => process.exit(0), 50);
+    return;
+  }
+  if (mode === "permissions") {
+    const first = await request("session/request_permission", {
+      sessionId,
+      toolCall: { toolCallId: "perm-1", title: "write" },
+      options: [
+        { optionId: "allow", name: "允许", kind: "allow_always" },
+        { optionId: "reject", name: "拒绝", kind: "reject_once" },
+      ],
+    });
+    const second = await request("session/request_permission", {
+      sessionId,
+      toolCall: { toolCallId: "perm-2", title: "write-again" },
+      options: [{ optionId: "allow-only", name: "允许一次", kind: "allow_once" }],
+    });
+    chunk(`first:${first?.outcome?.outcome}:${first?.outcome?.optionId ?? ""}`);
+    chunk(`second:${second?.outcome?.outcome}:${second?.outcome?.optionId ?? ""}`);
+    reply(id, { stopReason: "end_turn" });
+    return;
+  }
+  if (mode === "updates") {
+    notify("session/update", {
+      sessionId,
+      update: { sessionUpdate: "usage_update", used: 1200, size: 8000 },
+    });
+    notify("session/update", {
+      sessionId,
+      update: { sessionUpdate: "plan_update", plan: { type: "markdown", planId: "p1", content: "先改登录" } },
+    });
+    notify("session/update", {
+      sessionId,
+      update: { sessionUpdate: "notice", severity: "warning", title: "上下文快满了", description: "可以新开对话" },
+    });
+    chunk("完成");
+    reply(id, { stopReason: "end_turn" });
+    return;
+  }
   if (mode === "acp-files") {
     chunk("已收到：");
     chunk(prompt);

@@ -11,6 +11,8 @@ import {
 } from "@oh-my-cursor/protocol";
 import { launchAgent } from "./agentRegistry.js";
 import { openAcpAgent, type AcpEffect, type AcpHandle } from "./acpClient.js";
+import { priorTranscript } from "./priorTurns.js";
+import type { PromptImage } from "./promptImages.js";
 import { PROVIDER_ENV_KEY } from "./grokConfig.js";
 import { hintOf, isAuthFailure, type KeyPool, type PoolKey } from "./keys.js";
 import type { planStore } from "./plans.js";
@@ -29,6 +31,7 @@ interface Attempt {
   keyId: string;
   planId?: string;
   planBody?: string;
+  planDismissed?: boolean;
   cancelTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -174,6 +177,7 @@ export class SessionRunner {
     offset: number,
     mode: ChatMode,
     planId?: string,
+    images: PromptImage[] = [],
   ): void {
     const key = keys[offset];
     if (!key) {
@@ -193,7 +197,7 @@ export class SessionRunner {
       planId,
     };
     this.runs.set(session.id, attempt);
-    void this.execute(attempt, text, keys, offset, mode, planId);
+    void this.execute(attempt, text, keys, offset, mode, planId, images);
   }
 
   private async execute(
@@ -203,6 +207,7 @@ export class SessionRunner {
     offset: number,
     mode: ChatMode,
     planId?: string,
+    images: PromptImage[] = [],
   ): Promise<void> {
     const key = keys[offset];
     if (!key) return;
@@ -212,15 +217,20 @@ export class SessionRunner {
       return;
     }
     try {
-      const handle = await this.openAgent(session, key);
+      const opened = await this.openAgent(session, key);
       if (this.runs.get(session.id)?.id !== attempt.id) return;
       if (attempt.stopped) {
         this.finishTurn(attempt, 0, mode, planId);
         return;
       }
-      const result = await handle.prompt({
-        text,
+      const prior = opened.fresh ? priorTranscript(session.blocks, (value) => redact(value, this.deps.secrets())) : "";
+      const prompt = prior
+        ? `进程刚启动，下面是这个对话里已经发生过的内容。请把它当作上下文，不要复述。\n\n${prior}\n\n用户现在说：\n${text}`
+        : text;
+      const result = await opened.handle.prompt({
+        text: prompt,
         mode,
+        images,
         onEffect: (effect) => this.onEffect(attempt, effect),
       });
       if (this.runs.get(session.id)?.id !== attempt.id) return;
@@ -253,7 +263,7 @@ export class SessionRunner {
           this.runs.delete(session.id);
           return;
         }
-        this.beginRun(live, text, keys, offset + 1, mode, planId);
+        this.beginRun(live, text, keys, offset + 1, mode, planId, images);
         return;
       }
       if (result.exitCode === 0 && attempt.keyId !== "provider-local" && attempt.keyId !== "external") {
@@ -267,7 +277,7 @@ export class SessionRunner {
     }
   }
 
-  private async openAgent(session: SessionResponse, key: PoolKey): Promise<AcpHandle> {
+  private async openAgent(session: SessionResponse, key: PoolKey): Promise<{ handle: AcpHandle; fresh: boolean }> {
     const config = this.deps.configs.read();
     const launch = launchAgent(config);
     const signature = [launch.cmd, ...launch.args].join("\0");
@@ -279,7 +289,7 @@ export class SessionRunner {
       existing.signature === signature &&
       existing.cwd === session.cwd
     ) {
-      return existing.handle;
+      return { handle: existing.handle, fresh: false };
     }
     existing?.handle.kill();
     const env = this.childEnv(launch.agentId, key);
@@ -304,7 +314,7 @@ export class SessionRunner {
     } else {
       this.agents.delete(session.id);
     }
-    return handle;
+    return { handle, fresh: true };
   }
 
   private onEffect(attempt: Attempt, effect: AcpEffect): void {
@@ -352,6 +362,19 @@ export class SessionRunner {
       }
       return;
     }
+    if (effect.type === "context") {
+      this.pushEvent(session, { type: "context.reported", used: effect.used, size: effect.size }, undefined, { immediate: true });
+      return;
+    }
+    if (effect.type === "notice") {
+      this.pushEvent(
+        session,
+        { type: "notice", severity: effect.severity, title: effect.title, description: effect.description },
+        { kind: "system", summary: effect.title, raw: { severity: effect.severity } },
+        { immediate: true },
+      );
+      return;
+    }
     if (effect.type === "usage") {
       const totals = addUsage(session.usageTotals ?? emptyUsage(), effect.usage);
       session.usageTotals = totals;
@@ -369,6 +392,12 @@ export class SessionRunner {
       this.save(session, { immediate: true });
       return;
     }
+    if (effect.removed) {
+      attempt.planDismissed = true;
+      attempt.planBody = "";
+      return;
+    }
+    attempt.planDismissed = false;
     attempt.planBody = effect.body;
   }
 
@@ -380,6 +409,7 @@ export class SessionRunner {
     stopped: boolean,
     spawnFailed: boolean,
     planBody: string | undefined,
+    planDismissed = false,
   ): void {
     const ok = code === 0 && !stopped && !spawnFailed;
     if (planId) {
@@ -387,6 +417,7 @@ export class SessionRunner {
       return;
     }
     const fromAgent = planBody?.trim() ?? "";
+    if (planDismissed && !fromAgent) return;
     if (!ok || (mode !== "plan" && !fromAgent)) return;
     const turn = lastTurn(session.blocks);
     const body = redact(fromAgent || turn.body, this.deps.secrets()).trim();
@@ -439,7 +470,7 @@ export class SessionRunner {
       });
     }
     const again = this.deps.sessions.read(attempt.sessionId) ?? live;
-    this.syncPlan(again, code, mode, planId, attempt.stopped, attempt.spawnFailed, attempt.planBody);
+    this.syncPlan(again, code, mode, planId, attempt.stopped, attempt.spawnFailed, attempt.planBody, attempt.planDismissed);
     this.pushEvent(
       again,
       { type: "session.finished", exitCode: code },

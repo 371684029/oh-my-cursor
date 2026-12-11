@@ -108,6 +108,19 @@ export function blocksToView(blocks: Block[]): ViewItem[] {
         ensureAssistant().planId = event.planId;
         break;
       }
+      case "notice": {
+        const label = event.severity === "warning" ? "警告" : event.severity === "error" ? "错误" : "提示";
+        const detail = event.description ? `${event.title}：${event.description}` : event.title;
+        items.push({
+          id: `n-${index}`,
+          role: "notice",
+          text: `${label} ${detail}`,
+          tools: [],
+          files: [],
+          attachments: [],
+        });
+        break;
+      }
       case "session.error": {
         items.push({ id: `e-${index}`, role: "error", text: event.message, tools: [], files: [], attachments: [] });
         break;

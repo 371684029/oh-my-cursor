@@ -4,7 +4,7 @@ export function transcriptFromBlocks(blocks: Block[]): string {
   const view = blocksToView(blocks);
   return view
     .map((item) => {
-      const role = item.role === "user" ? "用户" : item.role === "assistant" ? "助手" : "错误";
+      const role = item.role === "user" ? "用户" : item.role === "assistant" ? "助手" : item.role === "notice" ? "提示" : "错误";
       const body = item.text || item.files.map((file) => `${file.op} ${file.path}`).join("\n");
       return `【${role}】\n${body}`;
     })

@@ -2,18 +2,15 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { AGENT_CHOICES, agentNeedsGatewayAuth, type AgentId, type ProviderApiBackend } from "@oh-my-cursor/protocol";
 import { ApiError, getProvider, putProvider } from "../api";
-import { readRecentModels, rememberModel } from "../recentModels";
 import { useSessionStore } from "../stores/session";
 
 const store = useSessionStore();
 const workspaceRoot = ref("");
 const agentId = ref<AgentId>("grok");
 const cursorBin = ref("");
-const model = ref("");
 const token = ref("");
 const error = ref("");
 const notice = ref("");
-const recentModels = ref(readRecentModels());
 const hydrated = ref(false);
 
 const providerEnabled = ref(false);
@@ -52,7 +49,6 @@ watch(
     workspaceRoot.value = config.workspaceRoot;
     agentId.value = config.agentId;
     cursorBin.value = config.cursorBin;
-    model.value = config.model;
     hydrated.value = true;
   },
   { immediate: true },
@@ -95,10 +91,9 @@ async function save(): Promise<void> {
     await store.saveConfig({
       workspaceRoot: workspaceRoot.value,
       agentId: agentId.value,
-      model: model.value,
+      model: "",
       cursorBin: cursorBin.value,
     });
-    recentModels.value = rememberModel(model.value);
     await putProvider({
       enabled: providerEnabled.value,
       baseUrl: providerBaseUrl.value,
@@ -162,11 +157,6 @@ async function remove(id: string): Promise<void> {
           :placeholder="choice?.defaultCommand"
         />
         <p class="note">留空则使用该代理的默认命令。启动为 <code>{{ launchLine }}</code></p>
-        <label for="model">对话模型名</label>
-        <input id="model" v-model="model" list="recent-models-settings" autocomplete="off" placeholder="第三方一般为 oh-my-cursor-gateway" />
-        <datalist id="recent-models-settings">
-          <option v-for="name in recentModels" :key="name" :value="name" />
-        </datalist>
       </section>
 
       <section class="section">
