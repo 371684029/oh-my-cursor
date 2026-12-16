@@ -20,6 +20,8 @@
 
 `oh-my-cursor` 定位为**本机桌面端自托管的 AI 编码 Agent 轻量控制面**（不做在线代码编辑器，零外部数据库依赖，服务单仓库本地研发闭环）。完整规范见 [开发规范与产品边界](./docs/development-guidelines.md)：
 
+- **核心**：对话派活、计划审阅、改动对比、终端验证。额度、日志和第三方推理留在非核心。
+- **红线 / 绿线**：不可越过的边界，以及以后沿哪条路径加功能，见规范第 2.7、2.8 节。
 - **禁止区**：**不做远程访问与公网暴露**（含远程登录/鉴权体系），仅服务本机使用。
 - **冻结区**：**移动端适配、日志模块、多仓库管理**维持现状冻结，不做增量功能扩展。
 - **当前版本（2.0.0）**：**ACP 内核**。内置 Cursor（`agent acp`）、grok build（`grok agent stdio`）、OpenCode（`opencode acp`）、Claude（`claude-agent-acp`）、Codex（`codex-acp`）、DSH（`dsh --profile acp`）。详见 [2.0.0 规划](./docs/2.0.0-planning.md)。DSH 只负责编码对话，签到见下面的「额度怎么领」。

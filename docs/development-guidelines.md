@@ -1,6 +1,7 @@
 # oh-my-cursor 开发规范与产品边界
 
 > **生效版本**: 1.0.0 起  
+> **规格补充**: 功能分级、红线与绿线（与 2.0–2.2 已落地行为对齐）  
 > **适用范围**: 产品规划、架构评审、功能开发与 PR 验收
 
 ---
@@ -16,7 +17,7 @@
 
 ## 2. 产品边界与功能分级（硬性约定）
 
-在后续所有版本规划与代码变更中，必须严格遵守以下分级决策：
+在后续所有版本规划与代码变更中，必须严格遵守以下分级决策。功能分级见 2.6，红线见 2.7，绿线见 2.8。禁止区、冻结区与第 3 节是细则；与红线冲突时，以更严的一条为准。
 
 ### 2.1 禁止区（严禁引入）
 
@@ -36,21 +37,76 @@
 
 ### 2.3 1.2.0 已收紧的本机边界
 
-详见 [1.2.0 规划](./1.2.0-planning.md)。网关默认只绑定 `127.0.0.1:8787`。`Host` 只接受回环，或 `OH_MY_CURSOR_ALLOWED_HOSTS` 里的主机名。客户端自己带上的 `X-Forwarded-Host`、`X-Forwarded-For`、`X-Forwarded-Proto` 不能放行请求。
+详见 [1.2.0 规划](./1.2.0-planning.md)。网关默认只绑定 `127.0.0.1:8787`。`Host` 只接受回环，或 `OH_MY_CURSOR_ALLOWED_HOSTS` 里的主机名。客户端自己带上的 `X-Forwarded-Host`、`X-Forwarded-For`、`X-Forwarded-Proto` 不能放行请求。代码里另有预览主机例外，不构成规格放宽，见 2.9。
 
 1.1.0 的交互式 PTY 与可操作 Diff 仍是当前工作台的一部分，见 [1.1.0 规划](./1.1.0-planning.md)。
 
-### 2.4 后续专题探讨项
+### 2.4 仍可探讨的方向
 
-以下方向价值明确。多 CLI 内核在 [2.0.0 规划](./2.0.0-planning.md) 改为 ACP Client，不再为每个厂商加一套 `stream-json` 解析：
+ACP 内核已在 [2.0.0 规划](./2.0.0-planning.md) 落地，注册表与模式约束见 2.6、2.7。下面两件仍可探讨，且必须服从红线与绿线：
 
-1. **ACP 注册表（2.0.0）**：oh-my-cursor 做 Client，内置 Cursor、grok build、OpenCode、Claude、Codex。代理差异留在注册表，不写进 `SessionRunner` 的厂商分支。1.2.0 的 `streamJsonCliAdapter` 只服务到 1.2。
-2. **异步任务完成通知**：长耗时任务完成、异常或待确认时的桌面通知/提醒机制。
-3. **仓库规范与可复用工作流**：仓库规范文件（如 `AGENTS.md` / `.cursorrules`）可视化与高频提示词模板、斜杠命令工作流。
+1. **异步任务完成通知**：长耗时任务完成、异常或待确认时的本机通知。留在本机、单仓库、桌面页里。
+2. **仓库规范与可复用工作流**：仓库规范文件（如 `AGENTS.md` / `.cursorrules`）可视化与高频提示词模板、斜杠命令工作流。
 
 ### 2.5 额度页读谁
 
-`/quotas` 上的第三方积分不向 DSH 对话进程查询，也不自己登录各平台。余额读 DSH 插件 Jet Hub（包名 `dsh-providers-hub`）写在 `$DSH_HOME/jet-hub/cache/balance-readings.json` 的快照。领取只调用本机回环上的插件接口 `credits.claimAll`。DSH 本身（`dsh --profile acp`）只负责编码对话。安装和失败时的行为见 [额度与签到](./quotas.md)。
+`/quotas` 上的第三方积分不向 DSH 对话进程查询，也不自己登录各平台。余额读 DSH 插件 Jet Hub（包名 `dsh-providers-hub`）写在 `$DSH_HOME/jet-hub/cache/balance-readings.json` 的快照。领取只调用本机回环上的插件接口 `credits.claimAll`。DSH 本身（`dsh --profile acp`）只负责编码对话。安装和失败时的行为见 [额度与签到](./quotas.md)。额度页是非核心，见 2.6。
+
+### 2.6 功能分级
+
+按「拿掉之后，对话派活 → 计划审阅 → 改动对比 → 终端验证这条闭环是否还在」划分。源码行数不改变级别。
+
+| 级别 | 包含 | 约束 |
+|------|------|------|
+| **核心** | 会话的创建、发送、流式回复、停止、节流原子落盘、WebSocket 回放。ACP 的 `initialize` / `session/new` / `session/prompt` / `session/cancel`，以及把 `session/update` 映射成现有会话块。六个代理的注册表。会改变 ACP 模式或权限回复的四种模式：智能体、计划、提问、审阅 | 没有这些，产品不成立。改动必须补测试。代理差异只加在 `agentRegistry.ts`，不写进 `SessionRunner` 的厂商分支 |
+| **闭环配套** | 计划页（记录、修改、作废、按此执行）。会话内文件改动，以及 `/diff` 上的暂存、取消暂存、二次确认撤销、提交、片段引用回对话。交互式 PTY。设置里的代理、命令、仓库路径、密钥 | 对话没有它们也能回复。可以修，也可以为这四步补强。记录和管理保持独立路由，不放进对话主区域 |
+| **非核心** | `/quotas` 与 Jet Hub 签到。grok 第三方推理，以及 `~/.grok/config.toml` 标记段、`/grok-config`。多密钥轮换。日志页。命令面板、迎宾卡片、会话重命名、视觉样式。附件与图片块。用量与窗口展示。`packages/protocol/src/parseCli.ts` | 阻断性故障和安全问题可以修。不把产品重心移到这里，不为其安排新特性。日志页同时受 2.2 冻结 |
+
+六种模式在输入舱里并列，约束强度不同：
+
+- **改变约束**：智能体、计划、提问、审阅。计划与提问/审阅在代理声明了对应模式时走 `session/set_mode`。提问和审阅的权限回复见红线。
+- **提示词包装**：目标、调试。任务说明写进提示词，权限回复与智能体相同，由网关自动允许。
+
+DSH（`dsh --profile acp`）作为编码代理属于注册表，是核心的一行。Jet Hub 签到不属于编码闭环。额度相关源码体积可以大于对话运行时，这不把它升为核心。
+
+### 2.7 红线
+
+红线是不可越过的边界。破了就不再是这个产品，或者会把本机仓库和密钥暴露出去。
+
+| 红线 | 不许 |
+|------|------|
+| **只服务本机** | 不做远程登录、远程访问 Token、账号鉴权体系、公网暴露和云端多端访问。网关默认绑定 `127.0.0.1:8787`。不信任客户端自带的 `X-Forwarded-Host`、`X-Forwarded-For`、`X-Forwarded-Proto`。`Host` / `Origin` 校验只防本机恶意网页的跨站调用与 DNS Rebinding |
+| **密钥不露面** | 密钥只进权限 `0600` 的本机文件，或编码代理子进程的环境变量。不进 argv、仓库、会话记录、前端明文响应和日志。落盘与广播必须经过 `redact`。页面只显示末四位 |
+| **网关保持 Client** | oh-my-cursor 是 ACP Client，不做 ACP Agent。协议锁在稳定 v1。不向代理声明 `fs.readTextFile`、`fs.writeTextFile` 和 `terminal/*`。不使用 ACP 的 HTTP / WebSocket 传输，也不使用 `grok agent serve`。可执行文件没有 ACP 子命令时，这一轮以启动失败结束，不退回 `--print` |
+| **人的终端与代理分开** | 交互式 PTY 和一次性 shell 只继承白名单环境变量。编码代理子进程可以拿到本机密钥。代理用自己进程里的工具改文件 |
+| **只读模式不放行写** | 提问、审阅收到 `session/request_permission` 时，优先 `reject_once`，其次 `reject_always`。没有拒绝项就取消，不选允许。智能体、计划、目标、调试才自动允许（优先 `allow_always`，其次 `allow_once`）。对话里不加允许/拒绝卡片。代理不请求权限就直接改文件时，提示词是唯一约束，本规格不因此改成默认允许，也不另做沙箱 |
+| **路径与命令** | 执行 `git` 或系统工具使用参数数组，不用字符串拼接 shell。路径必须落在 `workspaceRoot` 或数据目录内。Git 与目录扫描用异步 API。失败返回明确错误，不能显示成空的干净工作区 |
+| **进程与磁盘** | 子进程在 POSIX 下独立进程组，先 `SIGTERM` 再 `SIGKILL`。配置、会话、计划、密钥、索引用同目录临时文件再 `rename` 原子替换。网关启动清掉上次异常退出遗留的 `running` |
+| **输出净化** | Markdown 同时走链接协议白名单和 HTML 清洗。`packages/protocol` 不引入 Node 文件系统或浏览器 DOM |
+| **同一会话一轮** | 这个会话已有任务在运行时，拒绝下一句。停止发送 `session/cancel`。超时或连接断开仍按进程组回收。进程重新拉起时不调用 `session/load`；新进程的第一句附上已有用户原文和助手原文，从最近往前收，总长不超过 12000 字，不含工具参数和工具结果 |
+| **额度不经手凭证** | 不登录各平台，不读 Jet Hub 的令牌或 Cookie，不把额度请求发到非回环地址。领取失败、连不上或插件拒绝时，不得把该行写成今日已领，不得写入新的 `lastClaimedAt` 冒充成功 |
+
+### 2.8 绿线
+
+绿线是以后加功能时要沿着走的路径。新功能先问它是否加强这四步：对话派活、计划审阅、改动对比、终端验证。放不进这四步，就不长在主路径上。
+
+| 绿线 | 沿这条做 |
+|------|----------|
+| **四步闭环** | 对话、计划、Diff、终端。记录和管理从顶栏进入独立路由，顶栏「对话」返回。和某次会话有关的地址带完整会话 id。这些记录不用对话里的面板、抽屉或弹层承载 |
+| **对话页克制** | 对话页只放当前会话流、输入舱、左侧会话列表。设置在 `/settings`。流式输出时，只有人本来就在底部附近才跟随滚动；人上滑查阅时不拉回底部 |
+| **注册表是唯一差异点** | 内置六个代理：Cursor（`agent acp`）、grok build（`grok agent stdio`）、OpenCode（`opencode acp`）、Claude（`claude-agent-acp`）、Codex（`codex-acp`）、DSH（`dsh --profile acp`）。用户只改可执行文件名或路径，参数由注册表固定。没有第七个自定义代理。运行时不调用 `npx`。换到另一个代理时清空命令框。`CURSOR_CLI_BIN` 只在当前代理是 Cursor 且命令留空时生效 |
+| **单仓库、桌面** | 全局一个 `workspaceRoot`。侧栏只显示当前仓库目录名，不在那里换路径。窄屏保持现有基本可用性。不做移动端专属导航、触控交互或布局专项 |
+| **文件改动三档** | ACP 工具结果里有 `type: "diff"` 且带 path、oldText、newText 时，按行展示。没有这份内容时，从 `writeToolCall` / `editToolCall` / `deleteToolCall`，以及 Write、Edit、StrReplace、`apply_patch` 的参数算出行。只有 `kind` 为 edit、delete、move 且带路径时，列出路径，行内容留空。同一次工具调用只记一条完成。读文件、搜索、跑命令不进入这份列表。各家代理私有补丁格式不逐个解析 |
+| **假进程验收** | CI 用换行分隔 JSON-RPC 的假 ACP 子进程，不要求本机安装六个代理。合并前通过 `typecheck`、`test`、`build`。涉及界面的改动在桌面浏览器里验证 |
+| **日志维持现状** | 保留流式查看、类型筛选、复制对话、导出 JSON。不加重检索、日志治理或新界面 |
+| **可以长的下一步** | 仅 2.4 的两件：长任务的本机完成通知，仓库规范与可复用工作流。仍服从全部红线，仍是单仓库桌面页 |
+
+### 2.9 现状与规格的差
+
+下面两条是当前代码和本规格的差。它们不放宽红线，也不是新的产品方向。
+
+1. **预览主机例外。** `apps/server/src/security.ts` 用正则放行 `ais-dev` / `ais-pre` 的 `*.run.app` 主机，并在设置了 `APP_URL` 时把该主机名加入允许列表。这宽于 2.3：`Host` 只接受回环，或 `OH_MY_CURSOR_ALLOWED_HOSTS` 里的主机名。触碰 `security.ts` 时收紧到 2.3，不再增加预览主机模式。
+2. **1.x 流解析残留。** `packages/protocol/src/parseCli.ts` 仍从包入口导出，热路径不调用它，只有自身测试引用。不得重新接回会话运行。允许作为清理删掉。新功能不得依赖它。
 
 ---
 
@@ -58,11 +114,11 @@
 
 ### 3.1 Workspace 职责划分
 
-- `packages/protocol`：纯 TypeScript 类型、Zod 校验 Schema、CLI 流解析、视图归并、Diff 解析、用量计算与 HTML 净化；**严禁引入 Node 文件系统或浏览器 DOM 依赖**，保证前后端同构与高可测性。
+- `packages/protocol`：纯 TypeScript 类型、Zod 校验 Schema、视图归并、Diff 解析、用量计算与 HTML 净化。历史的 `parseCli` 不得重新接入热路径，见 2.9。**严禁引入 Node 文件系统或浏览器 DOM 依赖**，保证前后端同构与高可测性。
 - `apps/server`：轻量 Express + WebSocket 网关，按职责拆分为：
   - `app.ts`：装配层、中间件挂载、WebSocket 路径分发与静态资源托管；
   - `routes/*`：HTTP 路由与入参校验，不直接承载复杂子进程调度；
-  - `sessionRunner.ts` / `terminal.ts` / `runner.ts`：子进程与执行生命周期管理；
+  - `sessionRunner.ts` / `acpClient.ts` / `agentRegistry.ts`：会话生命周期与 ACP 子进程；`terminal.ts` / `ptyManager.ts` / `runner.ts`：人用终端与进程回收；
   - `store.ts` / `plans.ts` / `keys.ts` / `provider.ts` / `attachments.ts`：本机文件持久化层；
   - `security.ts` / `redact.ts`：本机请求校验与敏感信息脱敏。
 - `apps/web`：Vue 3 + Pinia + Vue Router 桌面端前端，通用展示组件（如 `DiffFileList.vue`）必须跨视图复用，避免在多页面复制渲染逻辑。
