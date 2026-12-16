@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ArrowLeft, Coins, GitCompare, ListChecks, PanelLeft, ScrollText, Search, Terminal } from "lucide-vue-next";
 import CommandPalette from "./components/CommandPalette.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
@@ -10,6 +10,7 @@ import { useSessionStore } from "./stores/session";
 const SIDEBAR_COLLAPSE_KEY = "oh-my-cursor-sidebar-collapsed";
 
 const route = useRoute();
+const router = useRouter();
 const store = useSessionStore();
 const quotas = useQuotasStore();
 const drawer = ref(false);
@@ -110,6 +111,18 @@ function onTitleKeydown(event: KeyboardEvent): void {
     titleEditing.value = false;
     titleDraft.value = store.title;
   }
+}
+
+async function openCompletion(): Promise<void> {
+  const notice = store.completion;
+  if (!notice) return;
+  try {
+    await store.openSession(notice.sessionId);
+  } catch {
+    return;
+  }
+  store.dismissCompletion();
+  if (route.path !== "/") await router.push("/");
 }
 </script>
 
@@ -220,6 +233,21 @@ function onTitleKeydown(event: KeyboardEvent): void {
             </button>
           </nav>
         </header>
+        <div
+          v-if="store.completion"
+          class="completion-banner"
+          :class="store.completion.tone"
+          role="status"
+          data-testid="completion-banner"
+        >
+          <button type="button" class="completion-open" data-testid="completion-open" @click="openCompletion()">
+            <strong>{{ store.completion.title }}</strong>
+            <span>{{ store.completion.body }}</span>
+          </button>
+          <button type="button" class="ghost" data-testid="completion-dismiss" @click="store.dismissCompletion()">
+            关闭
+          </button>
+        </div>
         <router-view />
       </div>
     </div>

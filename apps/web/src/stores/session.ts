@@ -19,6 +19,7 @@ import {
   type SessionSummary,
   type TokenUsage,
 } from "@oh-my-cursor/protocol";
+import { completionNotice, droppedRunningIds, publishCompletion, type CompletionNotice } from "../completionNotice";
 import { statusAfterReplay } from "../replayStatus";
 import {
   addKey,
@@ -54,6 +55,10 @@ export const useSessionStore = defineStore("session", () => {
   const pending = ref<AttachmentMeta[]>([]);
   const sessions = ref<SessionSummary[]>([]);
   const wsNotice = ref("");
+  const completion = ref<CompletionNotice | null>(null);
+  let knownRunning: string[] = [];
+  let runningSeeded = false;
+  const notifiedTurns = new Set<string>();
   const usageTotals = ref<TokenUsage | null>(null);
   const lastUsage = ref<TokenUsage | null>(null);
   const contextWindow = ref<{ used: number; size: number } | null>(null);
@@ -76,6 +81,56 @@ export const useSessionStore = defineStore("session", () => {
 
   function applyStatus(next: SessionResponse["status"]): void {
     status.value = next;
+  }
+
+  function watchingSession(id: string): boolean {
+    if (sessionId.value !== id) return false;
+    if (typeof location !== "undefined" && location.pathname !== "/") return false;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+    return true;
+  }
+
+  function noteTurn(turn: {
+    sessionId: string;
+    title: string;
+    exitCode: number;
+    stopped: boolean;
+    failed: boolean;
+  }): void {
+    if (notifiedTurns.has(turn.sessionId)) return;
+    const notice = completionNotice(turn, watchingSession(turn.sessionId));
+    notifiedTurns.add(turn.sessionId);
+    if (!notice) return;
+    completion.value = notice;
+    publishCompletion(notice);
+  }
+
+  function observeRunning(ids: string[]): void {
+    if (!runningSeeded) {
+      knownRunning = [...ids];
+      runningSeeded = true;
+      return;
+    }
+    for (const id of ids) notifiedTurns.delete(id);
+    const dropped = droppedRunningIds(knownRunning, ids);
+    knownRunning = [...ids];
+    for (const id of dropped) {
+      if (notifiedTurns.has(id)) continue;
+      void getSession(id)
+        .then((session) => {
+          if (session.status === "running") return;
+          noteTurn({
+            sessionId: session.id,
+            title: session.title,
+            exitCode: session.exitCode ?? (session.status === "error" ? 1 : 0),
+            stopped: session.stopped === true,
+            failed: session.status === "error",
+          });
+        })
+        .catch(() => {
+          // 会话已删除时不再提示。
+        });
+    }
   }
 
   function applyBlocks(nextBlocks: Block[]): void {
@@ -146,9 +201,21 @@ export const useSessionStore = defineStore("session", () => {
       if (frame.event.type === "context.reported") {
         contextWindow.value = { used: frame.event.used, size: frame.event.size };
       }
+      if (frame.event.type === "session.started") {
+        notifiedTurns.delete(id);
+        if (completion.value?.sessionId === id) completion.value = null;
+      }
       if (frame.event.type === "session.error") applyStatus("error");
       if (frame.event.type === "session.finished") {
-        applyStatus(status.value === "error" || frame.event.exitCode !== 0 ? "error" : "done");
+        const failed = status.value === "error" || frame.event.exitCode !== 0;
+        applyStatus(failed ? "error" : "done");
+        noteTurn({
+          sessionId: id,
+          title: title.value,
+          exitCode: frame.event.exitCode,
+          stopped: frame.event.stopped === true,
+          failed,
+        });
         void loadSessions();
       }
     };
@@ -164,10 +231,16 @@ export const useSessionStore = defineStore("session", () => {
 
   async function refreshHealth(): Promise<void> {
     try {
-      health.value = await getHealth();
+      const next = await getHealth();
+      health.value = next;
+      observeRunning(next.runningSessionIds ?? []);
     } catch {
       health.value = null;
     }
+  }
+
+  function dismissCompletion(): void {
+    completion.value = null;
   }
 
   async function refresh(): Promise<void> {
@@ -282,6 +355,8 @@ export const useSessionStore = defineStore("session", () => {
       pending.value = [];
       if (forcedMode) mode.value = forcedMode;
       applyStatus("running");
+      notifiedTurns.delete(id);
+      if (completion.value?.sessionId === id) completion.value = null;
       await postMessage(id, { text: trimmed, mode: nextMode, attachmentIds: attached.map((item) => item.id) });
       connect(id);
       void loadSessions();
@@ -378,6 +453,8 @@ export const useSessionStore = defineStore("session", () => {
     pending,
     sessions,
     wsNotice,
+    completion,
+    dismissCompletion,
     usageTotals,
     usageLine,
     usagePercent,

@@ -5,6 +5,7 @@ import { mergeDraftText } from "./draftBridge";
 import { renderMarkdown } from "./markdown";
 import { parseTerminalFrame } from "./terminalSocket";
 import { QUOTA_GUIDE_STEPS, QUOTA_GUIDE_TERMS } from "./quotaGuide";
+import { completionNotice, droppedRunningIds } from "./completionNotice";
 import { statusAfterReplay } from "./replayStatus";
 import { transcriptFromBlocks } from "./transcript";
 
@@ -151,6 +152,43 @@ describe("quota guide", () => {
     expect(text).toContain("未接入");
     expect(text).toContain("连不上本机 DSH");
     expect(text).toContain("交给插件");
+  });
+});
+
+describe("completionNotice", () => {
+  const turn = {
+    sessionId: "s1",
+    title: "修登录",
+    exitCode: 0,
+    stopped: false,
+    failed: false,
+  };
+
+  it("stays quiet while the chat is open and visible", () => {
+    expect(completionNotice(turn, true)).toBeNull();
+  });
+
+  it("stays quiet when the user stopped the turn", () => {
+    expect(completionNotice({ ...turn, stopped: true }, false)).toBeNull();
+  });
+
+  it("names a finished turn when the user is elsewhere", () => {
+    expect(completionNotice(turn, false)).toEqual({
+      sessionId: "s1",
+      title: "对话已完成",
+      body: "修登录",
+      tone: "done",
+    });
+  });
+
+  it("names a failed turn from a non-zero exit or an error status", () => {
+    expect(completionNotice({ ...turn, exitCode: 1 }, false)?.title).toBe("对话未完成");
+    expect(completionNotice({ ...turn, failed: true }, false)?.tone).toBe("error");
+  });
+
+  it("lists only the runs that disappeared from health", () => {
+    expect(droppedRunningIds(["a", "b"], ["b", "c"])).toEqual(["a"]);
+    expect(droppedRunningIds(["a"], ["a"])).toEqual([]);
   });
 });
 

@@ -71,6 +71,12 @@ async function runPrompt(id, params) {
     reply(id, { stopReason: "cancelled" });
     return;
   }
+  if (mode === "delay") {
+    await new Promise((resolve) => setTimeout(resolve, 1600));
+    chunk("延迟完成");
+    reply(id, { stopReason: "end_turn" });
+    return;
+  }
   if (mode === "leak") {
     chunk(`泄露 ${secret}`);
     reply(id, { stopReason: "end_turn" });

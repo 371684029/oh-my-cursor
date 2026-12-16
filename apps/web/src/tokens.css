@@ -117,6 +117,43 @@ select:focus-visible {
   margin-left: auto;
 }
 
+.completion-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 14px 0;
+  padding: 8px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--bg-divider);
+  border-radius: 8px;
+}
+
+.completion-banner.done strong {
+  color: var(--green);
+}
+
+.completion-banner.error strong {
+  color: var(--red);
+}
+
+.completion-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.completion-open span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .ghost,
 .send {
   display: inline-flex;

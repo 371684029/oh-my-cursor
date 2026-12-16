@@ -109,6 +109,7 @@ export class SessionRunner {
     if (event.type === "session.error") session.status = "error";
     if (event.type === "session.finished") {
       session.exitCode = event.exitCode;
+      session.stopped = event.stopped === true;
       if (session.status !== "error") session.status = event.exitCode === 0 ? "done" : "error";
     }
     const immediate = options.immediate ?? event.type !== "assistant.delta";
@@ -179,6 +180,7 @@ export class SessionRunner {
     planId?: string,
     images: PromptImage[] = [],
   ): void {
+    session.stopped = false;
     const key = keys[offset];
     if (!key) {
       this.runs.delete(session.id);
@@ -441,7 +443,7 @@ export class SessionRunner {
       });
     }
     const again = this.deps.sessions.read(sessionId) ?? live;
-    this.pushEvent(again, { type: "session.finished", exitCode: code }, {
+    this.pushEvent(again, { type: "session.finished", exitCode: code, stopped: false }, {
       kind: "result",
       summary: "进程退出",
       raw: { exitCode: code },
@@ -473,8 +475,8 @@ export class SessionRunner {
     this.syncPlan(again, code, mode, planId, attempt.stopped, attempt.spawnFailed, attempt.planBody, attempt.planDismissed);
     this.pushEvent(
       again,
-      { type: "session.finished", exitCode: code },
-      { kind: "result", summary: "进程退出", raw: { exitCode: code } },
+      { type: "session.finished", exitCode: code, stopped: attempt.stopped },
+      { kind: "result", summary: "进程退出", raw: { exitCode: code, stopped: attempt.stopped } },
       { immediate: true },
     );
   }
