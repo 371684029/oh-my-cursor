@@ -5,7 +5,9 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { WebSocketServer, type WebSocket } from "ws";
 import { terminalBodySchema, type LogEntry } from "@oh-my-cursor/protocol";
 import { attachmentStore } from "./attachments.js";
+import { feishuBody, postFeishu, wantsFeishu } from "./feishu.js";
 import { KeyPool } from "./keys.js";
+import { notifyStore } from "./notifyStore.js";
 import { planStore } from "./plans.js";
 import { providerStore } from "./provider.js";
 import { PtyManager, type PtySession } from "./ptyManager.js";
@@ -27,6 +29,7 @@ export interface AppOptions {
   webRoot?: string;
   disablePty?: boolean;
   jetHub?: JetHubClient;
+  feishuFetch?: typeof fetch;
 }
 
 export interface RunningApp {
@@ -46,6 +49,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
   const logs = logStore(home);
   const pool = new KeyPool(home);
   const providers = providerStore(home);
+  const notify = notifyStore(home);
   const attachments = attachmentStore(home);
   const plans = planStore(home);
 
@@ -64,7 +68,7 @@ export function createApp(options: AppOptions = {}): RunningApp {
 
   app.use(express.json({ limit: "1mb" }));
 
-  const secrets = () => [...pool.secrets(), ...providers.secrets()];
+  const secrets = () => [...pool.secrets(), ...providers.secrets(), ...notify.secrets()];
 
   function stamp(entry: Omit<LogEntry, "time">): LogEntry {
     return { time: new Date().toISOString(), ...redact(entry, secrets()) };
@@ -89,12 +93,24 @@ export function createApp(options: AppOptions = {}): RunningApp {
     secrets,
     stamp,
     broadcast,
+    onTurnEnd(turn) {
+      const stored = notify.read();
+      if (!wantsFeishu(stored.level, turn, stored.webhook)) return;
+      void postFeishu({
+        webhook: stored.webhook,
+        secret: stored.secret,
+        text: feishuBody(turn.title, turn),
+        fetchImpl: options.feishuFetch,
+      }).catch(() => {
+        logs.append(turn.sessionId, stamp({ kind: "error", summary: "飞书通知失败", raw: {} }));
+      });
+    },
   });
 
   const quotas = createQuotaService({ home, configs, jetHub: options.jetHub });
 
   app.use("/api", hostAndOriginGuard);
-  app.use("/api", createConfigRouter({ configs, pool, providers, runner, secrets }));
+  app.use("/api", createConfigRouter({ configs, pool, providers, notify, runner, secrets }));
   app.use("/api", createQuotaRouter({ quotas }));
   app.use("/api", createSessionRouter({ home, configs, sessions, logs, attachments, plans, runner, secrets, stamp }));
 

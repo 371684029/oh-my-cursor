@@ -14,6 +14,7 @@ import type {
   LogResponse,
   GrokConfigResponse,
   LogSummary,
+  NotifyLevel,
   ProviderApiBackend,
   ProviderResponse,
   QuotaClaimResponse,
@@ -59,6 +60,26 @@ export function putConfig(body: {
   model: string;
 }): Promise<ConfigResponse> {
   return request("/api/config", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export interface NotifySettings {
+  level: NotifyLevel;
+  webhookConfigured: boolean;
+  secretConfigured: boolean;
+}
+
+export function getNotify(): Promise<NotifySettings> {
+  return request("/api/notify");
+}
+
+export function putNotify(body: {
+  level: NotifyLevel;
+  webhook?: string;
+  secret?: string;
+  clearWebhook?: boolean;
+  clearSecret?: boolean;
+}): Promise<NotifySettings> {
+  return request("/api/notify", { method: "PUT", body: JSON.stringify(body) });
 }
 
 export function getProvider(): Promise<ProviderResponse> {

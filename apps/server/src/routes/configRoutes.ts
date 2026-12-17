@@ -3,6 +3,7 @@ import {
   configBodySchema,
   grokConfigBodySchema,
   keyBodySchema,
+  notifyBodySchema,
   providerBodySchema,
   selectAgentBodySchema,
   type ConfigResponse,
@@ -11,6 +12,7 @@ import { agentNeedsGatewayAuth, launchAgent } from "../agentRegistry.js";
 import { listWorkspaceFiles } from "../files.js";
 import { grokConfigPath, readGrokConfigFile, validateTomlStructure, writeGrokConfigFile } from "../grokConfig.js";
 import type { KeyPool } from "../keys.js";
+import type { notifyStore } from "../notifyStore.js";
 import type { providerStore } from "../provider.js";
 import type { SessionRunner } from "../sessionRunner.js";
 import { commandExists, type configStore, type StoredConfig, validateWorkspace } from "../store.js";
@@ -23,11 +25,12 @@ export function createConfigRouter(deps: {
   configs: ReturnType<typeof configStore>;
   pool: KeyPool;
   providers: ReturnType<typeof providerStore>;
+  notify: ReturnType<typeof notifyStore>;
   runner: SessionRunner;
   secrets: () => string[];
 }): Router {
   const router = Router();
-  const { configs, pool, providers, runner, secrets } = deps;
+  const { configs, pool, providers, notify, runner, secrets } = deps;
 
   function published(config: StoredConfig): ConfigResponse {
     return { ...config, keys: pool.hints() };
@@ -204,6 +207,25 @@ export function createConfigRouter(deps: {
       return;
     }
     res.json({ ok: true });
+  });
+
+  router.get("/notify", (_req, res) => {
+    res.json(notify.publish());
+  });
+
+  router.put("/notify", (req, res) => {
+    const parsed = notifyBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendJson(res, 400, { message: "通知设置无效" });
+      return;
+    }
+    try {
+      notify.save(parsed.data);
+    } catch (error) {
+      sendJson(res, 400, { message: error instanceof Error ? error.message : "通知设置无效" });
+      return;
+    }
+    res.json(notify.publish());
   });
 
   router.get("/files", async (req, res) => {

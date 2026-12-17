@@ -5,7 +5,7 @@ import { mergeDraftText } from "./draftBridge";
 import { renderMarkdown } from "./markdown";
 import { parseTerminalFrame } from "./terminalSocket";
 import { QUOTA_GUIDE_STEPS, QUOTA_GUIDE_TERMS } from "./quotaGuide";
-import { completionNotice, droppedRunningIds } from "./completionNotice";
+import { browserLeft, completionNotice, droppedRunningIds, offerSystemNotify, systemNotice } from "./completionNotice";
 import { statusAfterReplay } from "./replayStatus";
 import { transcriptFromBlocks } from "./transcript";
 
@@ -184,6 +184,31 @@ describe("completionNotice", () => {
   it("names a failed turn from a non-zero exit or an error status", () => {
     expect(completionNotice({ ...turn, exitCode: 1 }, false)?.title).toBe("对话未完成");
     expect(completionNotice({ ...turn, failed: true }, false)?.tone).toBe("error");
+  });
+
+  it("sends a system notice only after the browser was left and permission is granted", () => {
+    expect(browserLeft("hidden", true)).toBe(true);
+    expect(browserLeft("visible", false)).toBe(true);
+    expect(browserLeft("visible", true)).toBe(false);
+    expect(systemNotice(turn, "all", false, "granted")).toBeNull();
+    expect(systemNotice(turn, "all", true, "default")).toBeNull();
+    expect(systemNotice(turn, "off", true, "granted")).toBeNull();
+    expect(systemNotice(turn, "failures", true, "granted")).toBeNull();
+    expect(systemNotice({ ...turn, exitCode: 1 }, "failures", true, "granted")).toMatchObject({
+      title: "对话未完成",
+      requireInteraction: true,
+      tag: "s1",
+    });
+    expect(systemNotice(turn, "all", true, "granted")?.requireInteraction).toBe(false);
+  });
+
+  it("offers the permission button once, and only for a notice this level would send", () => {
+    expect(offerSystemNotify({ away: true, permission: "default", level: "all", asked: false, failed: false })).toBe(true);
+    expect(offerSystemNotify({ away: false, permission: "default", level: "all", asked: false, failed: false })).toBe(false);
+    expect(offerSystemNotify({ away: true, permission: "granted", level: "all", asked: false, failed: false })).toBe(false);
+    expect(offerSystemNotify({ away: true, permission: "default", level: "off", asked: false, failed: true })).toBe(false);
+    expect(offerSystemNotify({ away: true, permission: "default", level: "failures", asked: false, failed: false })).toBe(false);
+    expect(offerSystemNotify({ away: true, permission: "default", level: "all", asked: true, failed: false })).toBe(false);
   });
 
   it("lists only the runs that disappeared from health", () => {

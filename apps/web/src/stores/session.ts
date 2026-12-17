@@ -19,7 +19,19 @@ import {
   type SessionSummary,
   type TokenUsage,
 } from "@oh-my-cursor/protocol";
-import { completionNotice, droppedRunningIds, publishCompletion, type CompletionNotice } from "../completionNotice";
+import type { NotifyLevel } from "@oh-my-cursor/protocol";
+import { getNotify } from "../api";
+import {
+  browserLeft,
+  completionNotice,
+  droppedRunningIds,
+  offerSystemNotify,
+  publishSystemNotice,
+  systemNotice,
+  systemNotifyAsked,
+  markSystemNotifyAsked,
+  type CompletionNotice,
+} from "../completionNotice";
 import { statusAfterReplay } from "../replayStatus";
 import {
   addKey,
@@ -56,6 +68,8 @@ export const useSessionStore = defineStore("session", () => {
   const sessions = ref<SessionSummary[]>([]);
   const wsNotice = ref("");
   const completion = ref<CompletionNotice | null>(null);
+  const notifyLevel = ref<NotifyLevel>("all");
+  let openNotifiedSession: (sessionId: string) => void = () => {};
   let knownRunning: string[] = [];
   let runningSeeded = false;
   const notifiedTurns = new Set<string>();
@@ -90,6 +104,15 @@ export const useSessionStore = defineStore("session", () => {
     return true;
   }
 
+  function permission(): string {
+    return typeof Notification === "undefined" ? "denied" : Notification.permission;
+  }
+
+  function awayNow(): boolean {
+    if (typeof document === "undefined") return false;
+    return browserLeft(document.visibilityState, document.hasFocus());
+  }
+
   function noteTurn(turn: {
     sessionId: string;
     title: string;
@@ -98,11 +121,40 @@ export const useSessionStore = defineStore("session", () => {
     failed: boolean;
   }): void {
     if (notifiedTurns.has(turn.sessionId)) return;
+    const away = awayNow();
     const notice = completionNotice(turn, watchingSession(turn.sessionId));
+    const system = systemNotice(turn, notifyLevel.value, away, permission());
     notifiedTurns.add(turn.sessionId);
-    if (!notice) return;
-    completion.value = notice;
-    publishCompletion(notice);
+    if (notice) {
+      completion.value = {
+        ...notice,
+        away,
+        offerSystem: offerSystemNotify({
+          away,
+          permission: permission(),
+          level: notifyLevel.value,
+          asked: systemNotifyAsked(),
+          failed: turn.failed || turn.exitCode !== 0,
+        }),
+      };
+    }
+    if (system) publishSystemNotice(system, openNotifiedSession);
+  }
+
+  function bindNoticeOpen(open: (sessionId: string) => void): void {
+    openNotifiedSession = open;
+  }
+
+  async function loadNotify(): Promise<void> {
+    try {
+      notifyLevel.value = (await getNotify()).level;
+    } catch {
+      notifyLevel.value = "all";
+    }
+  }
+
+  function setNotifyLevel(level: NotifyLevel): void {
+    notifyLevel.value = level;
   }
 
   function observeRunning(ids: string[]): void {
@@ -240,6 +292,7 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   function dismissCompletion(): void {
+    if (completion.value?.offerSystem) markSystemNotifyAsked();
     completion.value = null;
   }
 
@@ -454,7 +507,11 @@ export const useSessionStore = defineStore("session", () => {
     sessions,
     wsNotice,
     completion,
+    notifyLevel,
     dismissCompletion,
+    bindNoticeOpen,
+    loadNotify,
+    setNotifyLevel,
     usageTotals,
     usageLine,
     usagePercent,
