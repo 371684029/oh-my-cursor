@@ -4,6 +4,8 @@ import { useRoute, useRouter } from "vue-router";
 import { ArrowLeft, Coins, GitCompare, ListChecks, PanelLeft, ScrollText, Search, Terminal } from "lucide-vue-next";
 import CommandPalette from "./components/CommandPalette.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
+import { shouldSendNotice } from "@oh-my-cursor/protocol";
+import { markSystemNotifyAsked, publishSystemNotice } from "./completionNotice";
 import { useQuotasStore } from "./stores/quotas";
 import { useSessionStore } from "./stores/session";
 
@@ -67,6 +69,13 @@ function onGlobalKey(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  store.bindNoticeOpen((sessionId) => {
+    void store.openSession(sessionId).then(() => {
+      store.dismissCompletion();
+      if (route.path !== "/") void router.push("/");
+    });
+  });
+  void store.loadNotify();
   void store.refresh();
   void store.restore();
   void quotas.load();
@@ -110,6 +119,43 @@ function onTitleKeydown(event: KeyboardEvent): void {
     event.preventDefault();
     titleEditing.value = false;
     titleDraft.value = store.title;
+  }
+}
+
+async function askSystemNotify(): Promise<void> {
+  const notice = store.completion;
+  if (!notice || typeof Notification === "undefined") return;
+  markSystemNotifyAsked();
+  notice.offerSystem = false;
+  let result = Notification.permission;
+  if (result === "default") {
+    try {
+      result = await Notification.requestPermission();
+    } catch {
+      result = "denied";
+    }
+  }
+  const allowed = shouldSendNotice(store.notifyLevel, {
+    stopped: false,
+    failed: notice.tone === "error",
+    exitCode: notice.tone === "error" ? 1 : 0,
+  });
+  if (result === "granted" && notice.away && allowed) {
+    publishSystemNotice(
+      {
+        sessionId: notice.sessionId,
+        title: notice.title,
+        body: notice.body,
+        tag: notice.sessionId,
+        requireInteraction: notice.tone === "error",
+      },
+      (sessionId) => {
+        void store.openSession(sessionId).then(() => {
+          store.dismissCompletion();
+          if (route.path !== "/") void router.push("/");
+        });
+      },
+    );
   }
 }
 
@@ -243,6 +289,15 @@ async function openCompletion(): Promise<void> {
           <button type="button" class="completion-open" data-testid="completion-open" @click="openCompletion()">
             <strong>{{ store.completion.title }}</strong>
             <span>{{ store.completion.body }}</span>
+          </button>
+          <button
+            v-if="store.completion.offerSystem"
+            type="button"
+            class="ghost"
+            data-testid="completion-system"
+            @click="askSystemNotify()"
+          >
+            也发系统通知
           </button>
           <button type="button" class="ghost" data-testid="completion-dismiss" @click="store.dismissCompletion()">
             关闭

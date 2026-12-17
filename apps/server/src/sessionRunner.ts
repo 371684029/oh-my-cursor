@@ -54,6 +54,7 @@ export interface SessionRunnerDeps {
   secrets: () => string[];
   stamp: (entry: Omit<LogEntry, "time">) => LogEntry;
   broadcast: (sessionId: string, payload: unknown) => void;
+  onTurnEnd?: (turn: { sessionId: string; title: string; exitCode: number; stopped: boolean; failed: boolean }) => void;
 }
 
 export class SessionRunner {
@@ -448,6 +449,13 @@ export class SessionRunner {
       summary: "进程退出",
       raw: { exitCode: code },
     });
+    this.deps.onTurnEnd?.({
+      sessionId: again.id,
+      title: again.title,
+      exitCode: code,
+      stopped: false,
+      failed: again.status === "error",
+    });
   }
 
   private finishTurn(attempt: Attempt, code: number, mode: ChatMode, planId?: string): void {
@@ -479,5 +487,12 @@ export class SessionRunner {
       { kind: "result", summary: "进程退出", raw: { exitCode: code, stopped: attempt.stopped } },
       { immediate: true },
     );
+    this.deps.onTurnEnd?.({
+      sessionId: again.id,
+      title: again.title,
+      exitCode: code,
+      stopped: attempt.stopped,
+      failed: again.status === "error",
+    });
   }
 }
