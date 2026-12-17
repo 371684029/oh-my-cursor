@@ -242,6 +242,7 @@ ZCode 要过验证码，一键领取会跳过。要领它，点那一行的「�
 - [2.2.0 规划](./docs/2.2.0-planning.md)
 - [2.3.0 规划](./docs/2.3.0-planning.md)
 - [2.4.0 规划](./docs/2.4.0-planning.md)
+- [2.5.0 规划](./docs/2.5.0-planning.md)
 - [1.2.0 规划](./docs/1.2.0-planning.md)
 - [开发规范与产品边界](./docs/development-guidelines.md)
 - [额度与签到](./docs/quotas.md)
