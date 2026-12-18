@@ -6,6 +6,7 @@ import { renderMarkdown } from "./markdown";
 import { parseTerminalFrame } from "./terminalSocket";
 import { QUOTA_GUIDE_STEPS, QUOTA_GUIDE_TERMS } from "./quotaGuide";
 import { browserLeft, completionNotice, droppedRunningIds, offerSystemNotify, systemNotice } from "./completionNotice";
+import { applyPtyInput, ptyPromptReturned, statusBadge } from "./statusCount";
 import { statusAfterReplay } from "./replayStatus";
 import { transcriptFromBlocks } from "./transcript";
 
@@ -214,6 +215,23 @@ describe("completionNotice", () => {
   it("lists only the runs that disappeared from health", () => {
     expect(droppedRunningIds(["a", "b"], ["b", "c"])).toEqual(["a"]);
     expect(droppedRunningIds(["a"], ["a"])).toEqual([]);
+  });
+});
+
+describe("statusBadge", () => {
+  it("hides at zero and caps the sum", () => {
+    expect(statusBadge({ running: 0, terminals: 0, drafts: 0 })).toBeNull();
+    expect(statusBadge({ running: 2, terminals: 1, drafts: 1 })).toBe("4");
+    expect(statusBadge({ running: 8, terminals: 2, drafts: 1 })).toBe("9+");
+  });
+
+  it("marks a submitted shell line busy and clears it when the prompt returns", () => {
+    expect(applyPtyInput("", "\r", false).busy).toBe(false);
+    const started = applyPtyInput("sleep 20", "\r", false);
+    expect(started).toMatchObject({ busy: true, started: true, buffer: "" });
+    expect(ptyPromptReturned("sleep 20")).toBe(false);
+    expect(ptyPromptReturned("oh-my-cursor-ws $ ")).toBe(true);
+    expect(applyPtyInput("ls", "\u0003", true)).toMatchObject({ busy: false, buffer: "" });
   });
 });
 

@@ -117,6 +117,46 @@ select:focus-visible {
   margin-left: auto;
 }
 
+.status-wrap {
+  position: relative;
+}
+
+.status-btn {
+  gap: 4px;
+}
+
+.status-badge {
+  min-width: 1.1em;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.status-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 168px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--bg-divider);
+  border-radius: 8px;
+}
+
+.status-menu a {
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.status-menu a:hover {
+  background: var(--bg-hover, var(--bg-divider));
+}
+
 .completion-banner {
   display: flex;
   align-items: center;

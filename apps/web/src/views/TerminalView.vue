@@ -2,9 +2,13 @@
 import "@xterm/xterm/css/xterm.css";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from "vue";
 import { ApiError, runTerminal } from "../api";
+import { applyPtyInput, ptyPromptReturned } from "../statusCount";
+import { useTerminalStore } from "../stores/terminals";
 import { openTerminalSocket, type TerminalConnection } from "../terminalSocket";
+
+defineOptions({ name: "TerminalView" });
 
 interface Entry {
   command: string;
@@ -22,6 +26,7 @@ interface Term {
   notice: string;
   draft: string;
   busy: boolean;
+  ptySawBreak: boolean;
   entries: Entry[];
 }
 
@@ -42,12 +47,15 @@ function createTerm(id: number): Term {
     notice: "",
     draft: "",
     busy: false,
+    ptySawBreak: false,
     entries: [],
   };
 }
 
 const terms = ref<Term[]>([createTerm(1)]);
 const activeId = ref(1);
+const terminalStore = useTerminalStore();
+const typed = new Map<number, string>();
 const pane = ref<HTMLElement | null>(null);
 const autoFollow = ref(true);
 const sockets = new Map<number, TerminalConnection>();
@@ -140,6 +148,13 @@ async function ensurePtyRuntime(id: number): Promise<PtyRuntime | null> {
 
   term.onData((data) => {
     const socket = sockets.get(id);
+    const live = terms.value.find((item) => item.id === id);
+    if (live?.mode === "pty") {
+      const next = applyPtyInput(typed.get(id) ?? "", data, live.busy);
+      typed.set(id, next.buffer);
+      if (next.started) live.ptySawBreak = false;
+      live.busy = next.busy;
+    }
     if (socket?.isOpen) socket.send({ type: "input", data });
   });
 
@@ -204,6 +219,13 @@ async function connectPty(term: Term): Promise<void> {
 
       if (frame.type === "chunk" && typeof frame.data === "string") {
         runtime.term.write(frame.data);
+        if (term.busy) {
+          if (frame.data.includes("\n")) term.ptySawBreak = true;
+          if (term.ptySawBreak && ptyPromptReturned(frame.data)) {
+            term.busy = false;
+            term.ptySawBreak = false;
+          }
+        }
         return;
       }
 
@@ -222,6 +244,7 @@ async function connectPty(term: Term): Promise<void> {
 
       if (frame.type === "exit") {
         settled = true;
+        term.busy = false;
         term.mode = "exited";
         const code = typeof frame.exitCode === "number" ? frame.exitCode : 0;
         runtime.term.writeln(`\r\n[进程已退出，退出码 ${code}]`);
@@ -285,6 +308,8 @@ async function scroll(): Promise<void> {
 
 function stop(term = active.value): void {
   if (!term) return;
+  term.busy = false;
+  term.ptySawBreak = false;
   const socket = sockets.get(term.id);
   if (socket?.isOpen) socket.send({ type: "stop" });
   if (term.mode === "pty") {
@@ -316,6 +341,10 @@ function runShortcut(command: string): void {
   if (term.mode === "pty") {
     const socket = sockets.get(term.id);
     if (socket?.isOpen) {
+      const next = applyPtyInput(typed.get(term.id) ?? "", `${command}\r`, term.busy);
+      typed.set(term.id, next.buffer);
+      if (next.started) term.ptySawBreak = false;
+      term.busy = next.busy;
       socket.send({ type: "input", data: `${command}\r` });
       runtimes.get(term.id)?.term.focus();
     }
@@ -438,9 +467,27 @@ watch(activeId, async (id) => {
   }
 });
 
+watch(
+  terms,
+  (list) => {
+    terminalStore.setBusyCount(list.filter((term) => term.busy).length);
+  },
+  { deep: true },
+);
+
 onMounted(() => {
   const first = terms.value[0];
-  if (first) void connectPty(first);
+  if (first && first.mode === "connecting") void connectPty(first);
+});
+
+onActivated(() => {
+  void nextTick(() => {
+    const runtime = runtimes.get(activeId.value);
+    if (!runtime) return;
+    runtime.fit.fit();
+    const socket = sockets.get(activeId.value);
+    if (socket?.isOpen) socket.send({ type: "resize", cols: runtime.term.cols, rows: runtime.term.rows });
+  });
 });
 
 onUnmounted(() => {
