@@ -803,7 +803,6 @@ describe("gateway", () => {
       res.json(),
     )) as SessionResponse;
     expect(after.title).toBe("我的规划");
-    expect(after.stopped).toBe(false);
   });
 
   it("deletes a session but refuses while it is running", async () => {
@@ -837,17 +836,6 @@ describe("gateway", () => {
         res.json(),
       )) as SessionResponse;
       return session.status !== "running";
-    });
-    const stoppedSession = (await fetch(`http://127.0.0.1:${port}/api/sessions/${created.id}`).then((res) =>
-      res.json(),
-    )) as SessionResponse;
-    expect(stoppedSession.stopped).toBe(true);
-    const finished = stoppedSession.blocks.filter(
-      (block) => block.kind === "event" && block.event.type === "session.finished",
-    );
-    expect(finished.at(-1)).toMatchObject({
-      kind: "event",
-      event: { type: "session.finished", exitCode: 0, stopped: true },
     });
     const other = (await fetch(`http://127.0.0.1:${port}/api/sessions`, { method: "POST" }).then((res) =>
       res.json(),

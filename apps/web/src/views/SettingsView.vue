@@ -1,14 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import {
-  AGENT_CHOICES,
-  agentNeedsGatewayAuth,
-  type AgentId,
-  type NotifyLevel,
-  type ProviderApiBackend,
-} from "@oh-my-cursor/protocol";
-import { ApiError, getNotify, getProvider, putNotify, putProvider } from "../api";
-import { markSystemNotifyAsked } from "../completionNotice";
+import { AGENT_CHOICES, agentNeedsGatewayAuth, type AgentId, type ProviderApiBackend } from "@oh-my-cursor/protocol";
+import { ApiError, getProvider, putProvider } from "../api";
 import { useSessionStore } from "../stores/session";
 
 const store = useSessionStore();
@@ -27,15 +20,6 @@ const providerToken = ref("");
 const providerBackend = ref<ProviderApiBackend>("chat_completions");
 const providerSetDefault = ref(false);
 const providerHint = ref("");
-
-const notifyLevel = ref<NotifyLevel>("all");
-const webhook = ref("");
-const secret = ref("");
-const webhookConfigured = ref(false);
-const secretConfigured = ref(false);
-const clearWebhook = ref(false);
-const clearSecret = ref(false);
-const notifyPermission = ref(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
 
 const backends: Array<{ id: ProviderApiBackend; label: string }> = [
   { id: "chat_completions", label: "OpenAI 兼容" },
@@ -87,28 +71,9 @@ async function loadProvider(): Promise<void> {
   providerHint.value = provider.keyHint;
 }
 
-async function loadNotify(): Promise<void> {
-  const notify = await getNotify();
-  notifyLevel.value = notify.level;
-  webhookConfigured.value = notify.webhookConfigured;
-  secretConfigured.value = notify.secretConfigured;
-  store.setNotifyLevel(notify.level);
-}
-
 onMounted(() => {
   void loadProvider();
-  void loadNotify();
 });
-
-async function allowSystemNotify(): Promise<void> {
-  if (typeof Notification === "undefined" || Notification.permission !== "default") return;
-  markSystemNotifyAsked();
-  try {
-    notifyPermission.value = await Notification.requestPermission();
-  } catch {
-    notifyPermission.value = "denied";
-  }
-}
 
 async function addKeys(): Promise<void> {
   const parts = splitKeys(token.value);
@@ -138,19 +103,7 @@ async function save(): Promise<void> {
       token: providerToken.value.trim() || undefined,
     });
     providerToken.value = "";
-    await putNotify({
-      level: notifyLevel.value,
-      ...(webhook.value.trim() ? { webhook: webhook.value.trim() } : {}),
-      ...(secret.value.trim() ? { secret: secret.value.trim() } : {}),
-      ...(clearWebhook.value ? { clearWebhook: true } : {}),
-      ...(clearSecret.value ? { clearSecret: true } : {}),
-    });
-    webhook.value = "";
-    secret.value = "";
-    clearWebhook.value = false;
-    clearSecret.value = false;
     await loadProvider();
-    await loadNotify();
     await store.refresh();
     notice.value = "已保存";
   } catch (caught) {
@@ -271,52 +224,6 @@ async function remove(id: string): Promise<void> {
         </template>
       </section>
 
-      <section class="section">
-        <h2>通知</h2>
-        <p class="note">系统通知只在离开浏览器时出现。飞书在每一轮结束时再发一条，人正在看对话也会发。自己按停止不发。</p>
-        <div class="choices" data-testid="notify-level">
-          <label class="check"><input v-model="notifyLevel" type="radio" value="all" /> 完成和失败</label>
-          <label class="check"><input v-model="notifyLevel" type="radio" value="failures" /> 仅失败</label>
-          <label class="check"><input v-model="notifyLevel" type="radio" value="off" /> 关闭</label>
-        </div>
-        <p v-if="notifyPermission === 'denied'" class="note" data-testid="notify-denied">
-          浏览器已拒绝系统通知，需要在浏览器设置里重新允许。
-        </p>
-        <button
-          v-else-if="notifyPermission === 'default'"
-          type="button"
-          class="ghost"
-          data-testid="notify-allow"
-          @click="allowSystemNotify()"
-        >
-          允许系统通知
-        </button>
-        <label for="feishu-hook">飞书自定义机器人</label>
-        <input
-          id="feishu-hook"
-          v-model="webhook"
-          type="password"
-          autocomplete="new-password"
-          data-testid="feishu-webhook"
-          :placeholder="webhookConfigured ? '已配置，留空不改动' : 'https://open.feishu.cn/open-apis/bot/v2/hook/…'"
-        />
-        <button v-if="webhookConfigured" type="button" class="ghost" data-testid="feishu-clear" @click="clearWebhook = true">
-          {{ clearWebhook ? "保存后清除" : "清除飞书地址" }}
-        </button>
-        <label for="feishu-secret">签名校验（可选）</label>
-        <input
-          id="feishu-secret"
-          v-model="secret"
-          type="password"
-          autocomplete="new-password"
-          data-testid="feishu-secret"
-          :placeholder="secretConfigured ? '已配置，留空不改动' : '留空表示不校验'"
-        />
-        <button v-if="secretConfigured" type="button" class="ghost" @click="clearSecret = true">
-          {{ clearSecret ? "保存后清除" : "清除签名" }}
-        </button>
-      </section>
-
       <p v-if="notice" class="ok" data-testid="settings-notice">{{ notice }}</p>
       <p v-if="error" class="form-error">{{ error }}</p>
       <div class="actions">
@@ -380,12 +287,6 @@ select {
   border-radius: 8px;
   padding: 8px 10px;
   color: var(--text);
-}
-
-.choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
 }
 
 .check {

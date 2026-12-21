@@ -1,27 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { useRoute, useRouter } from "vue-router";
-import { Activity, ArrowLeft, Coins, GitCompare, ListChecks, PanelLeft, ScrollText, Search, Terminal } from "lucide-vue-next";
+import { useRoute } from "vue-router";
+import { ArrowLeft, Coins, GitCompare, ListChecks, PanelLeft, ScrollText, Search, Terminal } from "lucide-vue-next";
 import CommandPalette from "./components/CommandPalette.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
-import { shouldSendNotice } from "@oh-my-cursor/protocol";
-import { listPlans } from "./api";
-import { markSystemNotifyAsked, publishSystemNotice } from "./completionNotice";
-import { statusBadge } from "./statusCount";
 import { useQuotasStore } from "./stores/quotas";
 import { useSessionStore } from "./stores/session";
-import { useTerminalStore } from "./stores/terminals";
 
 const SIDEBAR_COLLAPSE_KEY = "oh-my-cursor-sidebar-collapsed";
 
 const route = useRoute();
-const router = useRouter();
 const store = useSessionStore();
 const quotas = useQuotasStore();
-const terminals = useTerminalStore();
-const draftCount = ref(0);
-const statusOpen = ref(false);
-const statusWrap = ref<HTMLElement | null>(null);
 const drawer = ref(false);
 const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "1");
 const paletteOpen = ref(false);
@@ -36,14 +26,6 @@ const isPlans = computed(() => route.path.startsWith("/plans"));
 const isQuotas = computed(() => route.path.startsWith("/quotas"));
 const isTerminal = computed(() => route.path.startsWith("/terminal"));
 const isSettings = computed(() => route.path.startsWith("/settings"));
-const runningCount = computed(() => store.health?.runningSessionIds.length ?? 0);
-const statusLabel = computed(() =>
-  statusBadge({
-    running: runningCount.value,
-    terminals: terminals.busyCount,
-    drafts: draftCount.value,
-  }),
-);
 
 const pageTitle = computed(() => {
   if (isGrok.value) return "grok 配置";
@@ -66,21 +48,7 @@ function toggleSidebar(): void {
 function onFocus(): void {
   void store.refreshHealth();
   void store.loadSessions();
-  void refreshDrafts();
   void quotas.load();
-}
-
-async function refreshDrafts(): Promise<void> {
-  try {
-    const plans = await listPlans();
-    draftCount.value = plans.filter((plan) => plan.status === "draft").length;
-  } catch {
-    // 列表失败时保留上一次的数字。
-  }
-}
-
-function onDocPointer(event: MouseEvent): void {
-  if (!statusWrap.value?.contains(event.target as Node)) statusOpen.value = false;
 }
 
 function onGlobalKey(event: KeyboardEvent): void {
@@ -98,31 +66,18 @@ function onGlobalKey(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  store.bindNoticeOpen((sessionId) => {
-    void store.openSession(sessionId).then(() => {
-      store.dismissCompletion();
-      if (route.path !== "/") void router.push("/");
-    });
-  });
-  void store.loadNotify();
   void store.refresh();
   void store.restore();
   void quotas.load();
-  void refreshDrafts();
-  timer = window.setInterval(() => {
-    void store.refreshHealth();
-    void refreshDrafts();
-  }, 4000);
+  timer = window.setInterval(() => void store.refreshHealth(), 4000);
   window.addEventListener("keydown", onGlobalKey);
   window.addEventListener("focus", onFocus);
-  document.addEventListener("pointerdown", onDocPointer);
 });
 
 onUnmounted(() => {
   window.clearInterval(timer);
   window.removeEventListener("keydown", onGlobalKey);
   window.removeEventListener("focus", onFocus);
-  document.removeEventListener("pointerdown", onDocPointer);
 });
 
 function startTitleEdit(): void {
@@ -155,55 +110,6 @@ function onTitleKeydown(event: KeyboardEvent): void {
     titleEditing.value = false;
     titleDraft.value = store.title;
   }
-}
-
-async function askSystemNotify(): Promise<void> {
-  const notice = store.completion;
-  if (!notice || typeof Notification === "undefined") return;
-  markSystemNotifyAsked();
-  notice.offerSystem = false;
-  let result = Notification.permission;
-  if (result === "default") {
-    try {
-      result = await Notification.requestPermission();
-    } catch {
-      result = "denied";
-    }
-  }
-  const allowed = shouldSendNotice(store.notifyLevel, {
-    stopped: false,
-    failed: notice.tone === "error",
-    exitCode: notice.tone === "error" ? 1 : 0,
-  });
-  if (result === "granted" && notice.away && allowed) {
-    publishSystemNotice(
-      {
-        sessionId: notice.sessionId,
-        title: notice.title,
-        body: notice.body,
-        tag: notice.sessionId,
-        requireInteraction: notice.tone === "error",
-      },
-      (sessionId) => {
-        void store.openSession(sessionId).then(() => {
-          store.dismissCompletion();
-          if (route.path !== "/") void router.push("/");
-        });
-      },
-    );
-  }
-}
-
-async function openCompletion(): Promise<void> {
-  const notice = store.completion;
-  if (!notice) return;
-  try {
-    await store.openSession(notice.sessionId);
-  } catch {
-    return;
-  }
-  store.dismissCompletion();
-  if (route.path !== "/") await router.push("/");
 }
 </script>
 
@@ -302,30 +208,6 @@ async function openCompletion(): Promise<void> {
               <ScrollText :size="14" aria-hidden="true" />
               日志
             </router-link>
-            <div v-if="statusLabel" ref="statusWrap" class="status-wrap">
-              <button
-                type="button"
-                class="ghost status-btn"
-                title="待办"
-                aria-label="待办"
-                data-testid="status-count"
-                @click="statusOpen = !statusOpen"
-              >
-                <Activity :size="14" aria-hidden="true" />
-                <span class="status-badge tabular-nums">{{ statusLabel }}</span>
-              </button>
-              <div v-if="statusOpen" class="status-menu" role="menu" data-testid="status-menu">
-                <router-link to="/" data-testid="status-running" @click="statusOpen = false">
-                  对话正在跑 {{ runningCount }}
-                </router-link>
-                <router-link to="/terminal" data-testid="status-terminals" @click="statusOpen = false">
-                  终端正在跑 {{ terminals.busyCount }}
-                </router-link>
-                <router-link to="/plans" data-testid="status-drafts" @click="statusOpen = false">
-                  计划待处理 {{ draftCount }}
-                </router-link>
-              </div>
-            </div>
             <button
               type="button"
               class="ghost"
@@ -338,35 +220,7 @@ async function openCompletion(): Promise<void> {
             </button>
           </nav>
         </header>
-        <div
-          v-if="store.completion"
-          class="completion-banner"
-          :class="store.completion.tone"
-          role="status"
-          data-testid="completion-banner"
-        >
-          <button type="button" class="completion-open" data-testid="completion-open" @click="openCompletion()">
-            <strong>{{ store.completion.title }}</strong>
-            <span>{{ store.completion.body }}</span>
-          </button>
-          <button
-            v-if="store.completion.offerSystem"
-            type="button"
-            class="ghost"
-            data-testid="completion-system"
-            @click="askSystemNotify()"
-          >
-            也发系统通知
-          </button>
-          <button type="button" class="ghost" data-testid="completion-dismiss" @click="store.dismissCompletion()">
-            关闭
-          </button>
-        </div>
-        <router-view v-slot="{ Component }">
-          <keep-alive include="TerminalView">
-            <component :is="Component" />
-          </keep-alive>
-        </router-view>
+        <router-view />
       </div>
     </div>
 

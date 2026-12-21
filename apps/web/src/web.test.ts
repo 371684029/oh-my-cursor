@@ -5,8 +5,6 @@ import { mergeDraftText } from "./draftBridge";
 import { renderMarkdown } from "./markdown";
 import { parseTerminalFrame } from "./terminalSocket";
 import { QUOTA_GUIDE_STEPS, QUOTA_GUIDE_TERMS } from "./quotaGuide";
-import { browserLeft, completionNotice, droppedRunningIds, offerSystemNotify, systemNotice } from "./completionNotice";
-import { applyPtyInput, ptyPromptReturned, statusBadge } from "./statusCount";
 import { statusAfterReplay } from "./replayStatus";
 import { transcriptFromBlocks } from "./transcript";
 
@@ -153,85 +151,6 @@ describe("quota guide", () => {
     expect(text).toContain("未接入");
     expect(text).toContain("连不上本机 DSH");
     expect(text).toContain("交给插件");
-  });
-});
-
-describe("completionNotice", () => {
-  const turn = {
-    sessionId: "s1",
-    title: "修登录",
-    exitCode: 0,
-    stopped: false,
-    failed: false,
-  };
-
-  it("stays quiet while the chat is open and visible", () => {
-    expect(completionNotice(turn, true)).toBeNull();
-  });
-
-  it("stays quiet when the user stopped the turn", () => {
-    expect(completionNotice({ ...turn, stopped: true }, false)).toBeNull();
-  });
-
-  it("names a finished turn when the user is elsewhere", () => {
-    expect(completionNotice(turn, false)).toEqual({
-      sessionId: "s1",
-      title: "对话已完成",
-      body: "修登录",
-      tone: "done",
-    });
-  });
-
-  it("names a failed turn from a non-zero exit or an error status", () => {
-    expect(completionNotice({ ...turn, exitCode: 1 }, false)?.title).toBe("对话未完成");
-    expect(completionNotice({ ...turn, failed: true }, false)?.tone).toBe("error");
-  });
-
-  it("sends a system notice only after the browser was left and permission is granted", () => {
-    expect(browserLeft("hidden", true)).toBe(true);
-    expect(browserLeft("visible", false)).toBe(true);
-    expect(browserLeft("visible", true)).toBe(false);
-    expect(systemNotice(turn, "all", false, "granted")).toBeNull();
-    expect(systemNotice(turn, "all", true, "default")).toBeNull();
-    expect(systemNotice(turn, "off", true, "granted")).toBeNull();
-    expect(systemNotice(turn, "failures", true, "granted")).toBeNull();
-    expect(systemNotice({ ...turn, exitCode: 1 }, "failures", true, "granted")).toMatchObject({
-      title: "对话未完成",
-      requireInteraction: true,
-      tag: "s1",
-    });
-    expect(systemNotice(turn, "all", true, "granted")?.requireInteraction).toBe(false);
-  });
-
-  it("offers the permission button once, and only for a notice this level would send", () => {
-    expect(offerSystemNotify({ away: true, permission: "default", level: "all", asked: false, failed: false })).toBe(true);
-    expect(offerSystemNotify({ away: false, permission: "default", level: "all", asked: false, failed: false })).toBe(false);
-    expect(offerSystemNotify({ away: true, permission: "granted", level: "all", asked: false, failed: false })).toBe(false);
-    expect(offerSystemNotify({ away: true, permission: "default", level: "off", asked: false, failed: true })).toBe(false);
-    expect(offerSystemNotify({ away: true, permission: "default", level: "failures", asked: false, failed: false })).toBe(false);
-    expect(offerSystemNotify({ away: true, permission: "default", level: "all", asked: true, failed: false })).toBe(false);
-  });
-
-  it("lists only the runs that disappeared from health", () => {
-    expect(droppedRunningIds(["a", "b"], ["b", "c"])).toEqual(["a"]);
-    expect(droppedRunningIds(["a"], ["a"])).toEqual([]);
-  });
-});
-
-describe("statusBadge", () => {
-  it("hides at zero and caps the sum", () => {
-    expect(statusBadge({ running: 0, terminals: 0, drafts: 0 })).toBeNull();
-    expect(statusBadge({ running: 2, terminals: 1, drafts: 1 })).toBe("4");
-    expect(statusBadge({ running: 8, terminals: 2, drafts: 1 })).toBe("9+");
-  });
-
-  it("marks a submitted shell line busy and clears it when the prompt returns", () => {
-    expect(applyPtyInput("", "\r", false).busy).toBe(false);
-    const started = applyPtyInput("sleep 20", "\r", false);
-    expect(started).toMatchObject({ busy: true, started: true, buffer: "" });
-    expect(ptyPromptReturned("sleep 20")).toBe(false);
-    expect(ptyPromptReturned("oh-my-cursor-ws $ ")).toBe(true);
-    expect(applyPtyInput("ls", "\u0003", true)).toMatchObject({ busy: false, buffer: "" });
   });
 });
 

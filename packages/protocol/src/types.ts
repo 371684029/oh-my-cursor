@@ -23,7 +23,7 @@ export type AgentEvent =
   | { type: "context.reported"; used: number; size: number }
   | { type: "notice"; severity: string; title: string; description?: string }
   | { type: "plan.created"; planId: string }
-  | { type: "session.finished"; exitCode: number; stopped?: boolean };
+  | { type: "session.finished"; exitCode: number };
 
 export type ChatMode = "agent" | "plan" | "ask" | "review" | "goal" | "debug";
 
@@ -53,8 +53,6 @@ export interface SessionSummary {
 export interface SessionResponse extends SessionSummary {
   blocks: Block[];
   exitCode?: number;
-  /** True when the latest turn ended because the user stopped it. */
-  stopped?: boolean;
   cliSessionId?: string;
   model?: string;
   /** Mode id last reported by the ACP agent. The composer still sends the mode the user picked. */

@@ -54,7 +54,6 @@ export interface SessionRunnerDeps {
   secrets: () => string[];
   stamp: (entry: Omit<LogEntry, "time">) => LogEntry;
   broadcast: (sessionId: string, payload: unknown) => void;
-  onTurnEnd?: (turn: { sessionId: string; title: string; exitCode: number; stopped: boolean; failed: boolean }) => void;
 }
 
 export class SessionRunner {
@@ -110,7 +109,6 @@ export class SessionRunner {
     if (event.type === "session.error") session.status = "error";
     if (event.type === "session.finished") {
       session.exitCode = event.exitCode;
-      session.stopped = event.stopped === true;
       if (session.status !== "error") session.status = event.exitCode === 0 ? "done" : "error";
     }
     const immediate = options.immediate ?? event.type !== "assistant.delta";
@@ -181,7 +179,6 @@ export class SessionRunner {
     planId?: string,
     images: PromptImage[] = [],
   ): void {
-    session.stopped = false;
     const key = keys[offset];
     if (!key) {
       this.runs.delete(session.id);
@@ -444,17 +441,10 @@ export class SessionRunner {
       });
     }
     const again = this.deps.sessions.read(sessionId) ?? live;
-    this.pushEvent(again, { type: "session.finished", exitCode: code, stopped: false }, {
+    this.pushEvent(again, { type: "session.finished", exitCode: code }, {
       kind: "result",
       summary: "进程退出",
       raw: { exitCode: code },
-    });
-    this.deps.onTurnEnd?.({
-      sessionId: again.id,
-      title: again.title,
-      exitCode: code,
-      stopped: false,
-      failed: again.status === "error",
     });
   }
 
@@ -483,16 +473,9 @@ export class SessionRunner {
     this.syncPlan(again, code, mode, planId, attempt.stopped, attempt.spawnFailed, attempt.planBody, attempt.planDismissed);
     this.pushEvent(
       again,
-      { type: "session.finished", exitCode: code, stopped: attempt.stopped },
-      { kind: "result", summary: "进程退出", raw: { exitCode: code, stopped: attempt.stopped } },
+      { type: "session.finished", exitCode: code },
+      { kind: "result", summary: "进程退出", raw: { exitCode: code } },
       { immediate: true },
     );
-    this.deps.onTurnEnd?.({
-      sessionId: again.id,
-      title: again.title,
-      exitCode: code,
-      stopped: attempt.stopped,
-      failed: again.status === "error",
-    });
   }
 }
