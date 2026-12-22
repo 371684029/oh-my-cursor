@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
+import { FolderOpen, FolderX, GitBranch } from "lucide-vue-next";
 import {
   formatDiffReference,
   type DiffBranchResponse,
@@ -231,7 +232,9 @@ watch(selectedId, () => void loadSession());
           会话 diff
         </button>
       </div>
-      <span v-if="tab === 'branch' && branch" class="base-label">{{ branch.error || branch.baseLabel }}</span>
+      <span v-if="tab === 'branch' && branch" class="base-label">{{
+        branch.status && branch.status !== "error" ? branch.baseLabel : branch.error || branch.baseLabel
+      }}</span>
       <div class="toolbar-right">
         <button v-if="tab === 'branch' && unstagedFiles.length > 0" type="button" class="ghost" :disabled="busyPath !== ''" @click="stageAll()">
           全部暂存
@@ -308,7 +311,32 @@ watch(selectedId, () => void loadSession());
       </div>
 
       <div v-else class="single-scroll">
-        <p v-if="branch?.error" class="hint">{{ branch.error }}</p>
+        <div v-if="branch?.status === 'unconfigured'" class="state-card" data-testid="diff-state-unconfigured">
+          <FolderOpen class="state-icon" :size="24" aria-hidden="true" />
+          <h2 class="state-title">尚未选择工作区</h2>
+          <p class="state-desc">Diff 会自动跟随所选目录检测 Git 状态。请先在设置中配置一个本地文件夹路径。</p>
+          <div class="state-actions">
+            <RouterLink to="/settings" class="send">前往设置</RouterLink>
+          </div>
+        </div>
+        <div v-else-if="branch?.status === 'invalid'" class="state-card" data-testid="diff-state-invalid">
+          <FolderX class="state-icon warn" :size="24" aria-hidden="true" />
+          <h2 class="state-title">仓库路径无法访问</h2>
+          <p class="state-desc">{{ branch.error }}</p>
+          <div class="state-actions">
+            <RouterLink to="/settings" class="send">修改仓库路径</RouterLink>
+          </div>
+        </div>
+        <div v-else-if="branch?.status === 'not_git'" class="state-card" data-testid="diff-state-not-git">
+          <GitBranch class="state-icon" :size="24" aria-hidden="true" />
+          <h2 class="state-title">当前目录不是 Git 仓库</h2>
+          <p class="state-desc">已读取当前工作区目录，但未检测到 Git 仓库。你可以在终端中初始化，或在设置中切换到其他仓库。</p>
+          <div class="state-actions">
+            <RouterLink to="/terminal" class="ghost">打开终端</RouterLink>
+            <RouterLink to="/settings" class="ghost">切换仓库</RouterLink>
+          </div>
+        </div>
+        <p v-else-if="branch?.error" class="hint">{{ branch.error }}</p>
         <DiffFileList v-else :files="branch?.files ?? []" actionable @quote="quoteToChat" />
       </div>
     </div>
@@ -474,5 +502,49 @@ watch(selectedId, () => void loadSession());
   border: 1px solid var(--bg-divider);
   background: var(--bg-elevated);
   color: var(--text);
+}
+
+.state-card {
+  max-width: 460px;
+  margin: 56px auto 0;
+  padding: 28px 24px;
+  border-radius: 12px;
+  border: 1px solid var(--bg-divider);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.state-icon {
+  color: var(--text-secondary);
+}
+
+.state-icon.warn {
+  color: var(--amber);
+}
+
+.state-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.state-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.state-actions {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 </style>

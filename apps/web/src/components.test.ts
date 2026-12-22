@@ -179,6 +179,52 @@ describe("web component interactions", () => {
     expect(wrapper.find('[role="dialog"][aria-label="确认撤销改动"]').exists()).toBe(false);
   });
 
+  it("DiffView renders distinct empty states for unconfigured, invalid, and non-git workspaces", async () => {
+    const cases: Array<{ payload: DiffBranchResponse; testId: string; heading: string; linkHref: string }> = [
+      {
+        payload: { status: "unconfigured", baseLabel: "未选择工作区", files: [], error: "尚未配置仓库路径" },
+        testId: "diff-state-unconfigured",
+        heading: "尚未选择工作区",
+        linkHref: "/settings",
+      },
+      {
+        payload: { status: "invalid", baseLabel: "仓库路径无效", files: [], error: "仓库路径不存在或无法访问：/nope" },
+        testId: "diff-state-invalid",
+        heading: "仓库路径无法访问",
+        linkHref: "/settings",
+      },
+      {
+        payload: { status: "not_git", baseLabel: "当前目录不是 Git 仓库", files: [], error: "当前目录不是 Git 仓库" },
+        testId: "diff-state-not-git",
+        heading: "当前目录不是 Git 仓库",
+        linkHref: "/terminal",
+      },
+    ];
+
+    for (const item of cases) {
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/diff/branch")) {
+          return new Response(JSON.stringify(item.payload), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const router = makeRouter();
+      await router.push("/diff");
+      await router.isReady();
+      const wrapper = mount(DiffView, { global: { plugins: [router] } });
+      await flushPromises();
+
+      const card = wrapper.find(`[data-testid="${item.testId}"]`);
+      expect(card.exists()).toBe(true);
+      expect(card.text()).toContain(item.heading);
+      expect(card.find(`a[href="${item.linkHref}"]`).exists()).toBe(true);
+      expect(wrapper.find(".notice").exists()).toBe(false);
+    }
+  });
+
   it("CommandPalette filters items and navigates with ArrowDown + Enter", async () => {
     const router = makeRouter();
     await router.push("/");

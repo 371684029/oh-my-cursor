@@ -72,8 +72,32 @@ async function isGitRepo(cwd: string): Promise<boolean> {
   return result.ok && result.stdout.trim() === "true";
 }
 
+export function workspaceUnavailableDiff(kind: "unconfigured" | "invalid", rawPath?: string): DiffBranchResponse {
+  if (kind === "unconfigured") {
+    return {
+      status: "unconfigured",
+      baseLabel: "未选择工作区",
+      files: [],
+      staged: [],
+      unstaged: [],
+      hasStaged: false,
+      error: "尚未配置仓库路径，请先在设置中选择工作区目录",
+    };
+  }
+  return {
+    status: "invalid",
+    baseLabel: "仓库路径无效",
+    files: [],
+    staged: [],
+    unstaged: [],
+    hasStaged: false,
+    error: rawPath ? `仓库路径不存在或无法访问：${rawPath}` : "仓库路径不存在或无法访问",
+  };
+}
+
 function failedDiff(message: string): DiffBranchResponse {
   return {
+    status: "error",
     baseLabel: "无法读取 Git 差异",
     files: [],
     staged: [],
@@ -196,6 +220,7 @@ export async function branchDiffFiles(workspace: string): Promise<DiffBranchResp
   const cwd = workspace;
   if (!(await isGitRepo(cwd))) {
     return {
+      status: "not_git",
       baseLabel: "当前目录不是 Git 仓库",
       files: [],
       staged: [],
@@ -223,6 +248,7 @@ export async function branchDiffFiles(workspace: string): Promise<DiffBranchResp
 
     if (staged.length > 0 || unstaged.length > 0) {
       return {
+        status: "ok",
         baseLabel: "工作区未提交改动",
         files: [...staged, ...unstaged],
         staged,
@@ -241,6 +267,7 @@ export async function branchDiffFiles(workspace: string): Promise<DiffBranchResp
       const branchFiles = parseGitDiff(branchRun.stdout);
       if (branchFiles.length > 0) {
         return {
+          status: "ok",
           baseLabel: `相对 ${base} 分支`,
           files: branchFiles,
           staged: [],
@@ -251,6 +278,7 @@ export async function branchDiffFiles(workspace: string): Promise<DiffBranchResp
     }
 
     return {
+      status: "ok",
       baseLabel: "相对 HEAD（工作区干净）",
       files: [],
       staged: [],

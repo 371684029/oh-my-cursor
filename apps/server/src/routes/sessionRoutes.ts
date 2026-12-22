@@ -18,7 +18,15 @@ import {
   type LogKind,
 } from "@oh-my-cursor/protocol";
 import { attachmentResponseHeaders, type attachmentStore } from "../attachments.js";
-import { branchDiffFiles, commitStaged, discardFile, GitActionError, stageFiles, unstageFiles } from "../gitDiff.js";
+import {
+  branchDiffFiles,
+  commitStaged,
+  discardFile,
+  GitActionError,
+  stageFiles,
+  unstageFiles,
+  workspaceUnavailableDiff,
+} from "../gitDiff.js";
 import type { planStore } from "../plans.js";
 import { composePrompt } from "../prompt.js";
 import { readPromptImage, type PromptImage } from "../promptImages.js";
@@ -395,9 +403,14 @@ export function createSessionRouter(deps: {
   });
 
   router.get("/diff/branch", async (_req, res) => {
-    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    const rawWorkspace = configs.read().workspaceRoot.trim();
+    if (!rawWorkspace) {
+      res.json(workspaceUnavailableDiff("unconfigured"));
+      return;
+    }
+    const workspace = validateWorkspace(rawWorkspace);
     if (!workspace) {
-      sendJson(res, 400, { message: "仓库路径无效" });
+      res.json(workspaceUnavailableDiff("invalid", rawWorkspace));
       return;
     }
     try {
@@ -408,7 +421,12 @@ export function createSessionRouter(deps: {
   });
 
   async function handleGitAction(res: Response, action: (workspace: string) => Promise<unknown>): Promise<void> {
-    const workspace = validateWorkspace(configs.read().workspaceRoot);
+    const rawWorkspace = configs.read().workspaceRoot.trim();
+    if (!rawWorkspace) {
+      sendJson(res, 400, { message: "尚未配置仓库路径，请先在设置中选择工作区目录" });
+      return;
+    }
+    const workspace = validateWorkspace(rawWorkspace);
     if (!workspace) {
       sendJson(res, 400, { message: "仓库路径无效" });
       return;

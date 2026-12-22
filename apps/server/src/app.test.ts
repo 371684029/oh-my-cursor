@@ -945,6 +945,46 @@ describe("gateway", () => {
     expect(sessionDiff.files.map((file) => file.op)).toEqual(["create", "modify", "delete"]);
   });
 
+  it("distinguishes unconfigured, invalid, and non-git workspace on /api/diff/branch without 400", async () => {
+    const port = await boot();
+
+    const unconfiguredRes = await fetch(`http://127.0.0.1:${port}/api/diff/branch`);
+    expect(unconfiguredRes.status).toBe(200);
+    const unconfigured = (await unconfiguredRes.json()) as { status?: string; baseLabel: string; files: unknown[] };
+    expect(unconfigured.status).toBe("unconfigured");
+    expect(unconfigured.baseLabel).toBe("未选择工作区");
+    expect(unconfigured.files).toEqual([]);
+
+    const missingPath = path.join(workspace, "does-not-exist");
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ workspaceRoot: missingPath }));
+    const invalidRes = await fetch(`http://127.0.0.1:${port}/api/diff/branch`);
+    expect(invalidRes.status).toBe(200);
+    const invalid = (await invalidRes.json()) as { status?: string; error?: string; files: unknown[] };
+    expect(invalid.status).toBe("invalid");
+    expect(invalid.error).toContain(missingPath);
+    expect(invalid.files).toEqual([]);
+
+    await fetch(`http://127.0.0.1:${port}/api/config`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceRoot: workspace }),
+    });
+    const nonGitRes = await fetch(`http://127.0.0.1:${port}/api/diff/branch`);
+    expect(nonGitRes.status).toBe(200);
+    const nonGit = (await nonGitRes.json()) as { status?: string; baseLabel: string; error?: string; files: unknown[] };
+    expect(nonGit.status).toBe("not_git");
+    expect(nonGit.baseLabel).toBe("当前目录不是 Git 仓库");
+    expect(nonGit.error).toBe("当前目录不是 Git 仓库");
+    expect(nonGit.files).toEqual([]);
+
+    const stageRes = await fetch(`http://127.0.0.1:${port}/api/diff/stage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ all: true }),
+    });
+    expect(stageRes.status).toBe(400);
+  });
+
   it("records an ACP content diff once, a renamed edit, and a path-only edit", async () => {
     process.env.CURSOR_API_KEY = secret;
     process.env.CURSOR_CLI_BIN = `node ${fixture}`;

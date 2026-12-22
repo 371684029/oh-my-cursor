@@ -138,6 +138,8 @@ export interface DiffBranchResponse {
   staged?: FileDiff[];
   unstaged?: FileDiff[];
   hasStaged?: boolean;
+  /** Distinguishes unconfigured workspace, invalid path, non-git folder, ok, and git errors. */
+  status?: "unconfigured" | "invalid" | "not_git" | "ok" | "error";
   /** Set when git could not be read. Empty files alone are not a clean tree. */
   error?: string;
 }
