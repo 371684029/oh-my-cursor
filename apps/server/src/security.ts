@@ -15,8 +15,6 @@ function normalizeHostname(hostHeader: string): string {
   return colon !== -1 ? trimmed.slice(0, colon) : trimmed;
 }
 
-const AISTUDIO_PREVIEW_HOST_RE = /^ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i;
-
 function extraAllowedHosts(): Set<string> {
   const raw = process.env.OH_MY_CURSOR_ALLOWED_HOSTS ?? "";
   const hosts = new Set(
@@ -53,8 +51,7 @@ export function isAllowedHost(req: Pick<IncomingMessage, "headers">): boolean {
   if (!host) return false;
   if (isLoopbackHost(host)) return true;
   const hostname = normalizeHostname(host);
-  if (AISTUDIO_PREVIEW_HOST_RE.test(hostname)) return true;
-  // Client-supplied X-Forwarded-* is not a proxy. Preview hosts go in OH_MY_CURSOR_ALLOWED_HOSTS.
+  // Client-supplied X-Forwarded-* is not a proxy. Preview hosts go in OH_MY_CURSOR_ALLOWED_HOSTS or APP_URL.
   return extraAllowedHosts().has(hostname);
 }
 
@@ -75,7 +72,7 @@ export function isAllowedOrigin(req: Pick<IncomingMessage, "headers">): boolean 
 
   if (host && originHost === host) return true;
 
-  // Permit local dev proxy (e.g. Vite on 127.0.0.1:5173 -> gateway on 127.0.0.1:8787).
+  // Permit local dev proxy (e.g. Vite on 127.0.0.1:5173 -> gateway on 127.0.0.1:38787).
   // Do not trust X-Forwarded-Host here: the browser can set it.
   if (isLoopbackHost(originHostname) && isLoopbackHost(host)) {
     return true;

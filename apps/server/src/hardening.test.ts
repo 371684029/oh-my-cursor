@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { createApp, type RunningApp } from "./app.js";
 import { planStore } from "./plans.js";
-import { resolveCommand } from "./runner.js";
+import { tokenizeCommand } from "./runner.js";
 import { isAllowedHost, isAllowedOrigin } from "./security.js";
 import { sessionStore } from "./store.js";
 
@@ -58,44 +58,59 @@ afterEach(async () => {
 
 describe("1.0.0 hardening & reliability", () => {
   it("parses quoted command paths containing spaces", () => {
-    expect(resolveCommand('"/opt/My Tools/cursor agent" --verbose')).toEqual({
-      cmd: "/opt/My Tools/cursor agent",
-      prefix: ["--verbose"],
-    });
-    expect(resolveCommand("'C:\\Program Files\\agent.exe' --foo")).toEqual({
-      cmd: "C:\\Program Files\\agent.exe",
-      prefix: ["--foo"],
-    });
+    expect(tokenizeCommand('"/opt/My Tools/cursor agent" --verbose')).toEqual([
+      "/opt/My Tools/cursor agent",
+      "--verbose",
+    ]);
+    expect(tokenizeCommand("'C:\\Program Files\\agent.exe' --foo")).toEqual([
+      "C:\\Program Files\\agent.exe",
+      "--foo",
+    ]);
   });
 
   it("enforces local Host and Origin guards and ignores client-supplied forwarded headers", () => {
     const previousAllowed = process.env.OH_MY_CURSOR_ALLOWED_HOSTS;
-    expect(isAllowedHost({ headers: { host: "127.0.0.1:8787" } })).toBe(true);
-    expect(isAllowedHost({ headers: { host: "localhost:8787" } })).toBe(true);
-    expect(isAllowedHost({ headers: { host: "evil.example:8787" } })).toBe(false);
-    expect(
-      isAllowedHost({
-        headers: {
-          host: "evil.example:8787",
-          "x-forwarded-host": "evil.example:8787",
-          "x-forwarded-proto": "https",
-          "x-forwarded-for": "1.2.3.4",
-        },
-      }),
-    ).toBe(false);
-    expect(
-      isAllowedOrigin({
-        headers: {
-          host: "127.0.0.1:8787",
-          origin: "https://evil.example",
-          "x-forwarded-host": "evil.example",
-        },
-      }),
-    ).toBe(false);
-    process.env.OH_MY_CURSOR_ALLOWED_HOSTS = "preview.example.run.app";
-    expect(isAllowedHost({ headers: { host: "preview.example.run.app" } })).toBe(true);
-    if (previousAllowed === undefined) delete process.env.OH_MY_CURSOR_ALLOWED_HOSTS;
-    else process.env.OH_MY_CURSOR_ALLOWED_HOSTS = previousAllowed;
+    const previousAppUrl = process.env.APP_URL;
+    delete process.env.OH_MY_CURSOR_ALLOWED_HOSTS;
+    delete process.env.APP_URL;
+
+    try {
+      expect(isAllowedHost({ headers: { host: "127.0.0.1:38787" } })).toBe(true);
+      expect(isAllowedHost({ headers: { host: "localhost:38787" } })).toBe(true);
+      expect(isAllowedHost({ headers: { host: "evil.example:38787" } })).toBe(false);
+      expect(isAllowedHost({ headers: { host: "ais-dev-unlisted-123.asia-east1.run.app" } })).toBe(false);
+      expect(
+        isAllowedHost({
+          headers: {
+            host: "evil.example:38787",
+            "x-forwarded-host": "evil.example:38787",
+            "x-forwarded-proto": "https",
+            "x-forwarded-for": "1.2.3.4",
+          },
+        }),
+      ).toBe(false);
+      expect(
+        isAllowedOrigin({
+          headers: {
+            host: "127.0.0.1:38787",
+            origin: "https://evil.example",
+            "x-forwarded-host": "evil.example",
+          },
+        }),
+      ).toBe(false);
+      process.env.OH_MY_CURSOR_ALLOWED_HOSTS = "preview.example.run.app";
+      expect(isAllowedHost({ headers: { host: "preview.example.run.app" } })).toBe(true);
+      delete process.env.OH_MY_CURSOR_ALLOWED_HOSTS;
+
+      process.env.APP_URL = "https://ais-dev-allowed-123.asia-east1.run.app";
+      expect(isAllowedHost({ headers: { host: "ais-dev-allowed-123.asia-east1.run.app" } })).toBe(true);
+      expect(isAllowedHost({ headers: { host: "ais-dev-other-456.asia-east1.run.app" } })).toBe(false);
+    } finally {
+      if (previousAllowed === undefined) delete process.env.OH_MY_CURSOR_ALLOWED_HOSTS;
+      else process.env.OH_MY_CURSOR_ALLOWED_HOSTS = previousAllowed;
+      if (previousAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = previousAppUrl;
+    }
 
     expect(
       isAllowedOrigin({

@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import type { Block, HealthResponse } from "@oh-my-cursor/protocol";
 import { deriveConnectionState } from "./connection";
@@ -85,7 +86,10 @@ describe("renderMarkdown", () => {
 
     const badHtml = renderMarkdown("<script>alert(1)</script><img src=x onerror=alert(1)>");
     expect(badHtml).not.toContain("<script");
-    expect(badHtml).not.toContain("onerror=");
+    expect(badHtml).not.toContain("<img");
+    const host = document.createElement("div");
+    host.innerHTML = badHtml;
+    expect(host.querySelector("script, img")).toBeNull();
   });
 
   it("renders fenced code blocks with language header, copy button, and escaped code", () => {

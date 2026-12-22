@@ -328,49 +328,55 @@ export function createSessionRouter(deps: {
       sendJson(res, 409, { message: "这份计划不能执行" });
       return;
     }
-    if (runner.has(plan.sessionId)) {
+    if (!runner.reserve(plan.sessionId)) {
       sendJson(res, 409, { message: "这个会话已有任务在运行" });
       return;
     }
-    const session = sessions.read(plan.sessionId);
-    if (!session) {
-      sendJson(res, 404, { message: "找不到会话" });
-      return;
+    let started = false;
+    try {
+      const session = sessions.read(plan.sessionId);
+      if (!session) {
+        sendJson(res, 404, { message: "找不到会话" });
+        return;
+      }
+      const keys = runner.runKeys();
+      if (keys.length === 0) {
+        sendJson(res, 400, { message: "未配置密钥或第三方推理" });
+        return;
+      }
+      const workspace = validateWorkspace(configs.read().workspaceRoot);
+      if (!workspace) {
+        sendJson(res, 400, { message: "仓库路径无效" });
+        return;
+      }
+      const launch = launchAgent(configs.read());
+      if (!commandExists(launch.cmd)) {
+        sendJson(res, 400, { message: "命令行不可用" });
+        return;
+      }
+      const text = redact(executePlanPrompt(plan), secrets());
+      plans.mark(plan.id, "running");
+      session.blocks.push({ kind: "user", text, mode: "agent", attachments: [] });
+      session.cwd = workspace;
+      session.status = "running";
+      runner.save(session, { immediate: true });
+      logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text, mode: "agent", planId: plan.id } }));
+      runner.pushEvent(
+        session,
+        { type: "session.started", sessionId: session.id, cwd: workspace },
+        {
+          kind: "system",
+          summary: "开始启动",
+          raw: { cwd: workspace, mode: "agent", planId: plan.id },
+        },
+        { immediate: true },
+      );
+      runner.beginRun(session, text, keys, 0, "agent", plan.id);
+      started = true;
+      res.json({ ok: true, sessionId: session.id });
+    } finally {
+      if (!started) runner.releaseReservation(plan.sessionId);
     }
-    const keys = runner.runKeys();
-    if (keys.length === 0) {
-      sendJson(res, 400, { message: "未配置密钥或第三方推理" });
-      return;
-    }
-    const workspace = validateWorkspace(configs.read().workspaceRoot);
-    if (!workspace) {
-      sendJson(res, 400, { message: "仓库路径无效" });
-      return;
-    }
-    const launch = launchAgent(configs.read());
-    if (!commandExists(launch.cmd)) {
-      sendJson(res, 400, { message: "命令行不可用" });
-      return;
-    }
-    const text = redact(executePlanPrompt(plan), secrets());
-    plans.mark(plan.id, "running");
-    session.blocks.push({ kind: "user", text, mode: "agent", attachments: [] });
-    session.cwd = workspace;
-    session.status = "running";
-    runner.save(session, { immediate: true });
-    logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text, mode: "agent", planId: plan.id } }));
-    runner.pushEvent(
-      session,
-      { type: "session.started", sessionId: session.id, cwd: workspace },
-      {
-        kind: "system",
-        summary: "开始启动",
-        raw: { cwd: workspace, mode: "agent", planId: plan.id },
-      },
-      { immediate: true },
-    );
-    runner.beginRun(session, text, keys, 0, "agent", plan.id);
-    res.json({ ok: true, sessionId: session.id });
   });
 
   router.post("/terminal", async (req, res) => {

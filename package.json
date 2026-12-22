@@ -16,5 +16,10 @@
     "lint": "npm run typecheck",
     "build": "npm run build --workspace=@oh-my-cursor/web",
     "start": "npm run start --workspace=@oh-my-cursor/server"
+  },
+  "dependencies": {
+    "@vue/test-utils": "^2.6.0",
+    "dompurify": "^3.5.2",
+    "happy-dom": "^21.0.4"
   }
 }

@@ -1,5 +1,6 @@
+import DOMPurify from "dompurify";
 import MarkdownIt from "markdown-it";
-import { isSafeUrl, sanitizeHtml } from "@oh-my-cursor/protocol";
+import { isSafeUrl } from "@oh-my-cursor/protocol";
 
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
 markdown.validateLink = (url: string) => isSafeUrl(url);
@@ -15,5 +16,15 @@ markdown.renderer.rules.fence = (tokens, idx) => {
 };
 
 export function renderMarkdown(source: string): string {
-  return sanitizeHtml(markdown.render(source));
+  const raw = markdown.render(source);
+  const doc = DOMPurify.sanitize(raw, {
+    USE_PROFILES: { html: true },
+    ALLOW_DATA_ATTR: false,
+    ADD_ATTR: ["data-copy-code"],
+    FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input"],
+    ALLOWED_URI_REGEXP: /^(?:https?|mailto|tel):/i,
+    WHOLE_DOCUMENT: true,
+    RETURN_DOM: true,
+  });
+  return doc?.querySelector("body")?.innerHTML ?? "";
 }

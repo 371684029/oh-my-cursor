@@ -142,12 +142,26 @@ export function sessionStore(home: string) {
   const summaries = new Map<string, SessionSummary>();
   const dirty = new Map<string, ReturnType<typeof setTimeout>>();
   let indexLoaded = false;
+  let indexTimer: ReturnType<typeof setTimeout> | undefined;
 
   function persistIndex(): void {
+    if (indexTimer) {
+      clearTimeout(indexTimer);
+      indexTimer = undefined;
+    }
     const items = [...summaries.values()].sort(
       (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt),
     );
     writeFileAtomic(indexFile, `${JSON.stringify({ items }, null, 2)}\n`, 0o600);
+  }
+
+  function scheduleIndex(): void {
+    if (indexTimer) return;
+    indexTimer = setTimeout(() => {
+      indexTimer = undefined;
+      persistIndex();
+    }, SESSION_FLUSH_DELAY_MS);
+    indexTimer.unref?.();
   }
 
   function loadIndex(): void {
@@ -187,10 +201,11 @@ export function sessionStore(home: string) {
     if (summaries.size > 0) persistIndex();
   }
 
-  function writeToDisk(session: SessionResponse): void {
+  function writeToDisk(session: SessionResponse, flushIndexNow = false): void {
     writeFileAtomic(fileOf(session.id), `${JSON.stringify(session)}\n`, 0o600);
     summaries.set(session.id, toSummary(session));
-    persistIndex();
+    if (flushIndexNow) persistIndex();
+    else scheduleIndex();
   }
 
   function flush(id?: string): void {
@@ -201,15 +216,17 @@ export function sessionStore(home: string) {
         dirty.delete(id);
       }
       const cached = cache.get(id);
-      if (cached) writeToDisk(cached);
+      if (cached) writeToDisk(cached, true);
+      else if (indexTimer) persistIndex();
       return;
     }
     for (const [dirtyId, timer] of dirty.entries()) {
       clearTimeout(timer);
       dirty.delete(dirtyId);
       const cached = cache.get(dirtyId);
-      if (cached) writeToDisk(cached);
+      if (cached) writeToDisk(cached, false);
     }
+    if (indexTimer || indexLoaded) persistIndex();
   }
 
   return {
