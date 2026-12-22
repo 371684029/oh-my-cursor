@@ -199,6 +199,10 @@ export const messageBodySchema = z
 
 export const agentIdSchema = z.enum(AGENT_IDS);
 
+export const selectAgentBodySchema = z.object({
+  agentId: agentIdSchema,
+});
+
 export const configBodySchema = z.object({
   workspaceRoot: z.string().max(4096),
   agentId: agentIdSchema.optional(),

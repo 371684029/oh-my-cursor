@@ -6,6 +6,7 @@ import { renderMarkdown } from "./markdown";
 import { parseTerminalFrame } from "./terminalSocket";
 import { QUOTA_GUIDE_STEPS, QUOTA_GUIDE_TERMS } from "./quotaGuide";
 import { statusAfterReplay } from "./replayStatus";
+import { appendEventBlock } from "./sessionBlocks";
 import { transcriptFromBlocks } from "./transcript";
 
 const baseHealth: HealthResponse = {
@@ -159,5 +160,24 @@ describe("draftBridge", () => {
     expect(mergeDraftText("", "引用内容")).toBe("引用内容");
     expect(mergeDraftText("先看这里  ", "引用内容")).toBe("先看这里\n\n引用内容");
     expect(mergeDraftText("保持不变", "")).toBe("保持不变");
+  });
+});
+
+describe("appendEventBlock", () => {
+  it("coalesces consecutive assistant.delta events and splits around other events", () => {
+    let blocks: Block[] = [{ kind: "user", text: "你好" }];
+    blocks = appendEventBlock(blocks, { type: "assistant.delta", text: "第" });
+    blocks = appendEventBlock(blocks, { type: "assistant.delta", text: "一段" });
+    expect(blocks).toHaveLength(2);
+    expect(blocks[1]).toEqual({ kind: "event", event: { type: "assistant.delta", text: "第一段" } });
+
+    const beforeEmpty = blocks;
+    blocks = appendEventBlock(blocks, { type: "assistant.delta", text: "" });
+    expect(blocks).toBe(beforeEmpty);
+
+    blocks = appendEventBlock(blocks, { type: "notice", severity: "info", title: "提示" });
+    blocks = appendEventBlock(blocks, { type: "assistant.delta", text: "第二段" });
+    expect(blocks).toHaveLength(4);
+    expect(blocks[3]).toEqual({ kind: "event", event: { type: "assistant.delta", text: "第二段" } });
   });
 });

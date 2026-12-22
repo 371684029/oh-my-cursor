@@ -74,6 +74,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.clearInterval(tickTimer);
+  window.clearTimeout(copyTimer);
 });
 
 function setFilter(next: FilterMode): void {

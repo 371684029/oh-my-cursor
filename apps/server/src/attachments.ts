@@ -68,16 +68,21 @@ export function attachmentStore(home: string) {
   const dir = path.join(home, "uploads");
   const indexPath = path.join(home, "uploads.json");
 
-  function readIndex(): StoredAttachment[] {
+  let cachedItems: StoredAttachment[] | null = null;
+
+  function loadIndex(): StoredAttachment[] {
+    if (cachedItems !== null) return cachedItems;
     try {
       const parsed = JSON.parse(fs.readFileSync(indexPath, "utf8")) as IndexFile;
-      return Array.isArray(parsed.items) ? parsed.items : [];
+      cachedItems = Array.isArray(parsed.items) ? parsed.items : [];
     } catch {
-      return [];
+      cachedItems = [];
     }
+    return cachedItems;
   }
 
   function writeIndex(items: StoredAttachment[]): void {
+    cachedItems = items;
     writeFileAtomic(indexPath, `${JSON.stringify({ items }, null, 2)}\n`, 0o600);
   }
 
@@ -90,7 +95,7 @@ export function attachmentStore(home: string) {
       const sniffed = sniffImageType(file.buffer.subarray(0, 16));
       if (!sniffed && claimed.startsWith("image/")) return { ok: false, message: "不支持的图片" };
       const mediaType = sniffed ?? claimed;
-      const items = readIndex();
+      const items = loadIndex();
       if (items.filter((item) => item.sessionId === sessionId).length >= MAX_PER_SESSION) {
         return { ok: false, message: "附件太多" };
       }
@@ -106,15 +111,15 @@ export function attachmentStore(home: string) {
         mediaType,
         bytes: file.buffer.byteLength,
       };
-      items.push({ ...meta, sessionId, path: stored });
-      writeIndex(items);
+      writeIndex([...items, { ...meta, sessionId, path: stored }]);
       return { ok: true, meta };
     },
     get(id: string): StoredAttachment | null {
-      return readIndex().find((item) => item.id === id) ?? null;
+      const found = loadIndex().find((item) => item.id === id);
+      return found ? { ...found } : null;
     },
     remove(id: string): boolean {
-      const items = readIndex();
+      const items = loadIndex();
       const found = items.find((item) => item.id === id);
       if (!found) return false;
       fs.rmSync(found.path, { force: true });
@@ -122,7 +127,7 @@ export function attachmentStore(home: string) {
       return true;
     },
     removeBySession(sessionId: string): number {
-      const items = readIndex();
+      const items = loadIndex();
       const removed = items.filter((item) => item.sessionId === sessionId);
       if (removed.length === 0) return 0;
       for (const item of removed) {

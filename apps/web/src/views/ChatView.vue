@@ -125,16 +125,29 @@ watch(
   },
 );
 
-watch(
-  () => store.view,
-  async () => {
-    if (!autoFollow.value) return;
-    await nextTick();
-    const pane = scroller.value;
-    if (pane) pane.scrollTop = pane.scrollHeight;
-  },
-  { deep: true },
-);
+const transcriptScrollKey = computed(() => {
+  const items = store.view;
+  const last = items[items.length - 1];
+  if (!last) return "0";
+  const lastTool = last.tools[last.tools.length - 1];
+  return [
+    items.length,
+    last.role,
+    last.text.length,
+    last.tools.length,
+    lastTool?.status ?? "",
+    lastTool?.output.length ?? 0,
+    last.files.length,
+    last.planId ?? "",
+  ].join(":");
+});
+
+watch(transcriptScrollKey, async () => {
+  if (!autoFollow.value) return;
+  await nextTick();
+  const pane = scroller.value;
+  if (pane) pane.scrollTop = pane.scrollHeight;
+});
 
 function toolStatusLabel(status: ViewTool["status"]): string {
   if (status === "running") return "执行中…";

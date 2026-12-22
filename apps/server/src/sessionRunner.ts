@@ -58,17 +58,28 @@ export interface SessionRunnerDeps {
 
 export class SessionRunner {
   private readonly runs = new Map<string, Attempt>();
+  private readonly starting = new Set<string>();
   private readonly agents = new Map<string, LiveAgent>();
   private attemptSeq = 0;
 
   constructor(private readonly deps: SessionRunnerDeps) {}
 
   has(sessionId: string): boolean {
-    return this.runs.has(sessionId);
+    return this.runs.has(sessionId) || this.starting.has(sessionId);
+  }
+
+  reserve(sessionId: string): boolean {
+    if (this.has(sessionId)) return false;
+    this.starting.add(sessionId);
+    return true;
+  }
+
+  releaseReservation(sessionId: string): void {
+    this.starting.delete(sessionId);
   }
 
   runningIds(): string[] {
-    return [...this.runs.keys()];
+    return [...new Set([...this.runs.keys(), ...this.starting])];
   }
 
   runKeys(): PoolKey[] {
@@ -145,6 +156,7 @@ export class SessionRunner {
     for (const live of this.agents.values()) live.handle.kill();
     this.agents.clear();
     this.runs.clear();
+    this.starting.clear();
   }
 
   private childEnv(agentId: AgentId, key: PoolKey): NodeJS.ProcessEnv {
@@ -196,6 +208,7 @@ export class SessionRunner {
       keyId: key.id,
       planId,
     };
+    this.starting.delete(session.id);
     this.runs.set(session.id, attempt);
     void this.execute(attempt, text, keys, offset, mode, planId, images);
   }
@@ -271,6 +284,7 @@ export class SessionRunner {
       }
       this.finishTurn(attempt, attempt.stopped ? 0 : result.exitCode, mode, planId);
     } catch (error) {
+      if (this.runs.get(attempt.sessionId)?.id !== attempt.id) return;
       attempt.spawnFailed = true;
       attempt.failureText += error instanceof Error ? error.message : String(error);
       this.finishTurn(attempt, 1, mode, planId);

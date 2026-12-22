@@ -1,6 +1,8 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
+const gatewayUrl = process.env.GATEWAY_URL || "http://127.0.0.1:8787";
+
 export default defineConfig({
   plugins: [vue()],
   server: {
@@ -8,9 +10,9 @@ export default defineConfig({
     port: 3000,
     allowedHosts: true,
     proxy: {
-      "/api": "http://127.0.0.1:8787",
+      "/api": gatewayUrl,
       "/ws": {
-        target: "http://127.0.0.1:8787",
+        target: gatewayUrl,
         ws: true,
       },
     },

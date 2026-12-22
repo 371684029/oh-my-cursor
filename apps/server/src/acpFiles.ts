@@ -1,4 +1,4 @@
-import { diffTexts, fileChangeFromTool, type FileDiff } from "@oh-my-cursor/protocol";
+import { diffTextsWithMeta, fileChangeFromTool, type FileDiff } from "@oh-my-cursor/protocol";
 
 export interface ToolTrack {
   name?: string | null;
@@ -96,7 +96,7 @@ function diffsFromContent(content: unknown[] | null | undefined): FileDiff[] {
     if (record.type !== "diff" || typeof record.path !== "string" || !record.path.trim()) continue;
     const oldText = typeof record.oldText === "string" ? record.oldText : "";
     const newText = typeof record.newText === "string" ? record.newText : "";
-    const lines = diffTexts(oldText, newText);
+    const { lines, truncated } = diffTextsWithMeta(oldText, newText);
     const op: FileDiff["op"] = !oldText && newText ? "create" : !newText && oldText ? "delete" : "modify";
     files.push({
       path: record.path.trim(),
@@ -104,6 +104,7 @@ function diffsFromContent(content: unknown[] | null | undefined): FileDiff[] {
       added: lines.filter((line) => line.kind === "add").length,
       removed: lines.filter((line) => line.kind === "del").length,
       lines,
+      truncated: truncated || undefined,
     });
   }
   return files;

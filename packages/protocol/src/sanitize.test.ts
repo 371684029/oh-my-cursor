@@ -39,4 +39,11 @@ describe("sanitizeHtml", () => {
     expect(isSafeUrl("data:text/html,hi")).toBe(false);
     expect(isSafeUrl("//evil.example/x")).toBe(false);
   });
+
+  it("handles out-of-range and surrogate numeric entities without throwing", () => {
+    expect(() => isSafeUrl("&#99999999;")).not.toThrow();
+    expect(() => isSafeUrl("&#x110000;")).not.toThrow();
+    expect(() => isSafeUrl("&#xD800;")).not.toThrow();
+    expect(() => sanitizeHtml('<a href="&#99999999;">x</a>')).not.toThrow();
+  });
 });

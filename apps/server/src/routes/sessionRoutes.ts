@@ -113,7 +113,7 @@ export function createSessionRouter(deps: {
   });
 
   router.post("/sessions/:id/attachments", (req, res) => {
-    if (!sessions.read(req.params.id)) {
+    if (!isSessionId(req.params.id) || !sessions.read(req.params.id)) {
       sendJson(res, 404, { message: "找不到会话" });
       return;
     }
@@ -189,75 +189,81 @@ export function createSessionRouter(deps: {
       sendJson(res, 400, { message: "未配置密钥或第三方推理" });
       return;
     }
-    if (runner.has(req.params.id)) {
+    if (!runner.reserve(req.params.id)) {
       sendJson(res, 409, { message: "这个会话已有任务在运行" });
       return;
     }
-    const session = sessions.read(req.params.id);
-    if (!session) {
-      sendJson(res, 404, { message: "找不到会话" });
-      return;
+    let started = false;
+    try {
+      const session = sessions.read(req.params.id);
+      if (!session) {
+        sendJson(res, 404, { message: "找不到会话" });
+        return;
+      }
+      const config = configs.read();
+      const workspace = validateWorkspace(config.workspaceRoot);
+      if (!workspace) {
+        sendJson(res, 400, { message: "仓库路径无效" });
+        return;
+      }
+      const launch = launchAgent(config);
+      if (!commandExists(launch.cmd)) {
+        sendJson(res, 400, { message: "命令行不可用" });
+        return;
+      }
+      const stored = parsed.data.attachmentIds.map((id) => attachments.get(id));
+      if (stored.some((item) => !item || item.sessionId !== session.id)) {
+        sendJson(res, 400, { message: "找不到附件" });
+        return;
+      }
+      const files = stored.flatMap((item) => (item ? [item] : []));
+      const metas: AttachmentMeta[] = files.map(({ id, name, kind, mediaType, bytes }) => ({
+        id,
+        name,
+        kind,
+        mediaType,
+        bytes,
+      }));
+      const images: PromptImage[] = [];
+      const pathAttachments: Array<{ name: string; kind: "image" | "file"; path: string }> = [];
+      for (const file of files) {
+        const image = readPromptImage(file);
+        if (image) images.push(image);
+        else pathAttachments.push({ name: file.name, kind: file.kind, path: file.path });
+      }
+      const mode: ChatMode = parsed.data.mode;
+      const visible = redact(parsed.data.text, secrets());
+      const prompt = await composePrompt({
+        text: visible,
+        mode,
+        workspace,
+        attachments: pathAttachments,
+      });
+      const shown = visible || (mode === "review" ? "代码审查" : metas[0]?.name || "");
+      session.blocks.push({ kind: "user", text: shown, mode, attachments: metas });
+      if (!session.title || session.title === "未命名") {
+        session.title = shown.replace(/\s+/g, " ").trim().slice(0, 40) || "未命名";
+      }
+      session.cwd = workspace;
+      session.status = "running";
+      runner.save(session, { immediate: true });
+      logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text: shown, mode } }));
+      runner.pushEvent(
+        session,
+        { type: "session.started", sessionId: session.id, cwd: workspace },
+        {
+          kind: "system",
+          summary: "开始启动",
+          raw: { cwd: workspace, mode },
+        },
+        { immediate: true },
+      );
+      runner.beginRun(session, prompt, keys, 0, mode, undefined, images);
+      started = true;
+      res.json({ ok: true, sessionId: session.id });
+    } finally {
+      if (!started) runner.releaseReservation(req.params.id);
     }
-    const config = configs.read();
-    const workspace = validateWorkspace(config.workspaceRoot);
-    if (!workspace) {
-      sendJson(res, 400, { message: "仓库路径无效" });
-      return;
-    }
-    const launch = launchAgent(config);
-    if (!commandExists(launch.cmd)) {
-      sendJson(res, 400, { message: "命令行不可用" });
-      return;
-    }
-    const stored = parsed.data.attachmentIds.map((id) => attachments.get(id));
-    if (stored.some((item) => !item || item.sessionId !== session.id)) {
-      sendJson(res, 400, { message: "找不到附件" });
-      return;
-    }
-    const files = stored.flatMap((item) => (item ? [item] : []));
-    const metas: AttachmentMeta[] = files.map(({ id, name, kind, mediaType, bytes }) => ({
-      id,
-      name,
-      kind,
-      mediaType,
-      bytes,
-    }));
-    const images: PromptImage[] = [];
-    const pathAttachments: Array<{ name: string; kind: "image" | "file"; path: string }> = [];
-    for (const file of files) {
-      const image = readPromptImage(file);
-      if (image) images.push(image);
-      else pathAttachments.push({ name: file.name, kind: file.kind, path: file.path });
-    }
-    const mode: ChatMode = parsed.data.mode;
-    const visible = redact(parsed.data.text, secrets());
-    const prompt = await composePrompt({
-      text: visible,
-      mode,
-      workspace,
-      attachments: pathAttachments,
-    });
-    const shown = visible || (mode === "review" ? "代码审查" : metas[0]?.name || "");
-    session.blocks.push({ kind: "user", text: shown, mode, attachments: metas });
-    if (!session.title || session.title === "未命名") {
-      session.title = shown.replace(/\s+/g, " ").trim().slice(0, 40) || "未命名";
-    }
-    session.cwd = workspace;
-    session.status = "running";
-    runner.save(session, { immediate: true });
-    logs.append(session.id, stamp({ kind: "system", summary: "收到提示", raw: { text: shown, mode } }));
-    runner.pushEvent(
-      session,
-      { type: "session.started", sessionId: session.id, cwd: workspace },
-      {
-        kind: "system",
-        summary: "开始启动",
-        raw: { cwd: workspace, mode },
-      },
-      { immediate: true },
-    );
-    runner.beginRun(session, prompt, keys, 0, mode, undefined, images);
-    res.json({ ok: true, sessionId: session.id });
   });
 
   router.post("/sessions/:id/stop", (req, res) => {

@@ -61,4 +61,15 @@ describe("ACP file changes", () => {
     expect(done.started).toBeUndefined();
     expect(done.finished?.files[0]).toMatchObject({ path: "new.txt", op: "create", added: 1 });
   });
+
+  it("marks oversized content diffs as truncated", () => {
+    const big = Array.from({ length: 420 }, (_, i) => `line-${i}`).join("\n");
+    const files = filesFromToolUpdate({
+      name: "apply_patch",
+      kind: "edit",
+      content: [{ type: "diff", path: "large.txt", oldText: "", newText: big }],
+    });
+    expect(files).toHaveLength(1);
+    expect(files[0]?.truncated).toBe(true);
+  });
 });

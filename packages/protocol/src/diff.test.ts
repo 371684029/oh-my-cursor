@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Block } from "./types.js";
-import { diffTexts, fileChangeFromTool, formatDiffReference, parseGitDiff, parseUnifiedDiff, sessionDiffFiles } from "./diff.js";
+import {
+  diffTexts,
+  diffTextsWithMeta,
+  fileChangeFromTool,
+  formatDiffReference,
+  parseGitDiff,
+  parseUnifiedDiff,
+  sessionDiffFiles,
+} from "./diff.js";
 
 describe("file diffs", () => {
   it("colors a unified diff as adds, deletes, and context with line numbers", () => {
@@ -99,5 +107,22 @@ index 111..222 100644
     expect(partial).toContain("共 2 行");
     expect(partial).toContain("-const b = 2;\n+const b = 3;");
     expect(partial).not.toContain("const a = 1;");
+  });
+
+  it("reports truncation when text diffs exceed 400 lines", () => {
+    const small = diffTextsWithMeta("a\nb", "a\nc");
+    expect(small.truncated).toBe(false);
+
+    const bigBefore = Array.from({ length: 420 }, (_, i) => `old-${i}`).join("\n");
+    const bigAfter = Array.from({ length: 420 }, (_, i) => `new-${i}`).join("\n");
+    const big = diffTextsWithMeta(bigBefore, bigAfter);
+    expect(big.truncated).toBe(true);
+
+    const fromTool = fileChangeFromTool(
+      "editToolCall",
+      { path: "big.txt", old_string: bigBefore, new_string: bigAfter },
+      { success: { path: "big.txt" } },
+    );
+    expect(fromTool?.truncated).toBe(true);
   });
 });

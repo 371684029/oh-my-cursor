@@ -100,9 +100,14 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
   return lines;
 }
 
-export function diffTexts(before: string, after: string): DiffLine[] {
-  const left = before.split(/\r?\n/).slice(0, 400);
-  const right = after.split(/\r?\n/).slice(0, 400);
+const DIFF_TEXT_MAX_LINES = 400;
+
+export function diffTextsWithMeta(before: string, after: string): { lines: DiffLine[]; truncated: boolean } {
+  const rawLeft = before.split(/\r?\n/);
+  const rawRight = after.split(/\r?\n/);
+  const left = rawLeft.slice(0, DIFF_TEXT_MAX_LINES);
+  const right = rawRight.slice(0, DIFF_TEXT_MAX_LINES);
+  let truncated = rawLeft.length > DIFF_TEXT_MAX_LINES || rawRight.length > DIFF_TEXT_MAX_LINES;
   const n = left.length;
   const m = right.length;
   const scores: number[][] = Array.from({ length: n + 1 }, () => Array<number>(m + 1).fill(0));
@@ -135,7 +140,12 @@ export function diffTexts(before: string, after: string): DiffLine[] {
     lines.push({ kind: "add", text: right[j] ?? "", newLine: j + 1 });
     j += 1;
   }
-  return lines;
+  if (i < n || j < m) truncated = true;
+  return { lines, truncated };
+}
+
+export function diffTexts(before: string, after: string): DiffLine[] {
+  return diffTextsWithMeta(before, after).lines;
 }
 
 function withCounts(
@@ -186,12 +196,18 @@ export function fileChangeFromTool(key: string, args: unknown, result: unknown):
   const before = textField(argRecord, BEFORE_KEYS) || textField(success, BEFORE_KEYS);
   const after = textField(argRecord, AFTER_KEYS) || textField(success, AFTER_KEYS);
   let lines: DiffLine[] = [];
-  if (diffText) lines = parseUnifiedDiff(diffText);
-  else if (before || after) lines = diffTexts(before, after);
+  let textTruncated = false;
+  if (diffText) {
+    lines = parseUnifiedDiff(diffText);
+  } else if (before || after) {
+    const computed = diffTextsWithMeta(before, after);
+    lines = computed.lines;
+    textTruncated = computed.truncated;
+  }
   const added = numberField(success, ["linesAdded", "linesCreated"]);
   const removed = numberField(success, ["linesRemoved", "linesDeleted"]);
-  const truncated = lines.length >= MAX_LINES;
-  if (kind === "delete") return withCounts(pathValue, "delete", lines, added, removed || (lines.length === 0 ? 0 : 0), truncated);
+  const truncated = textTruncated || lines.length >= MAX_LINES;
+  if (kind === "delete") return withCounts(pathValue, "delete", lines, added, removed, truncated);
   if (kind === "write") {
     const op = lines.some((line) => line.kind === "del") ? "modify" : lines.some((line) => line.kind === "add") ? "create" : "modify";
     return withCounts(pathValue, op, lines, added, removed, truncated);

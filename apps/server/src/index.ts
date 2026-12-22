@@ -10,6 +10,9 @@ const host = process.env.HOST || "0.0.0.0";
 
 server.listen(port, host, () => {
   console.log(`网关已监听 http://${host}:${port}`);
+  if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {
+    console.warn("提示：当前监听非回环地址，终端与接口仅应通过受控本机或预览环境访问。");
+  }
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

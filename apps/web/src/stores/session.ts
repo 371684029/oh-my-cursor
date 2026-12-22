@@ -20,6 +20,7 @@ import {
   type TokenUsage,
 } from "@oh-my-cursor/protocol";
 import { statusAfterReplay } from "../replayStatus";
+import { appendEventBlock } from "../sessionBlocks";
 import {
   addKey,
   ApiError,
@@ -126,19 +127,25 @@ export const useSessionStore = defineStore("session", () => {
     };
     next.onmessage = (message) => {
       if (socket !== next) return;
-      const frame = JSON.parse(String(message.data)) as {
-        type: string;
+      let frame: {
+        type?: string;
         status?: SessionStatus;
         blocks?: Block[];
         event?: AgentEvent;
       };
+      try {
+        frame = JSON.parse(String(message.data)) as typeof frame;
+      } catch {
+        return;
+      }
+      if (!frame || typeof frame !== "object") return;
       if (frame.type === "replay" && frame.blocks) {
         applyBlocks(frame.blocks);
         applyStatus(statusAfterReplay(frame.blocks, frame.status));
         return;
       }
       if (frame.type !== "event" || !frame.event) return;
-      blocks.value = [...blocks.value, { kind: "event", event: frame.event }];
+      blocks.value = appendEventBlock(blocks.value, frame.event);
       if (frame.event.type === "usage.reported") {
         usageTotals.value = frame.event.totals;
         lastUsage.value = frame.event.turn;
@@ -196,6 +203,7 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   function clearLocal(): void {
+    window.clearTimeout(reconnectTimer);
     socket?.close();
     socket = null;
     blocks.value = [];
@@ -231,6 +239,7 @@ export const useSessionStore = defineStore("session", () => {
 
   async function openSession(id: string): Promise<string | null> {
     const session = await getSession(id);
+    window.clearTimeout(reconnectTimer);
     socket?.close();
     socket = null;
     pending.value = [];

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AGENT_IDS, type AgentId } from "./agents.js";
+import type { AgentId } from "./agents.js";
 
 export type QuotaCategory = "acp_agent" | "credit_provider";
 export type QuotaConnectionSource = "dsh_bridge" | "acp_probe" | "manual";
@@ -652,8 +652,4 @@ export const quotaPrefsBodySchema = z
 
 export const quotaSettingsBodySchema = z.object({
   dshHome: z.string().trim().max(2048),
-});
-
-export const selectAgentBodySchema = z.object({
-  agentId: z.enum(AGENT_IDS),
 });

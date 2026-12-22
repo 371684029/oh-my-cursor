@@ -5,10 +5,17 @@ const DANGEROUS_OPEN_OR_VOID_TAGS =
 
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
+function safeFromCodePoint(value: number, fallback: string): string {
+  if (!Number.isInteger(value) || value < 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) {
+    return fallback;
+  }
+  return String.fromCodePoint(value);
+}
+
 function decodeEntities(value: string): string {
   return value
-    .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#([0-9]+);?/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&#x([0-9a-f]+);?/gi, (full, hex: string) => safeFromCodePoint(parseInt(hex, 16), full))
+    .replace(/&#([0-9]+);?/g, (full, dec: string) => safeFromCodePoint(parseInt(dec, 10), full))
     .replace(/&colon;/gi, ":")
     .replace(/&tab;/gi, "\t")
     .replace(/&newline;/gi, "\n");
