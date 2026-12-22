@@ -3,21 +3,29 @@ import path from "node:path";
 import { createServer, type Server } from "node:http";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { WebSocketServer, type WebSocket } from "ws";
-import { terminalBodySchema, type LogEntry } from "@oh-my-cursor/protocol";
+import { terminalBodySchema, type LogEntry, type ShellWsFrame } from "@oh-my-cursor/protocol";
+import { artifactStore } from "./artifactStore.js";
 import { attachmentStore } from "./attachments.js";
+import { composerStore } from "./composerStore.js";
 import { KeyPool } from "./keys.js";
 import { planStore } from "./plans.js";
 import { providerStore } from "./provider.js";
 import { PtyManager, type PtySession } from "./ptyManager.js";
 import { redact } from "./redact.js";
+import { createApiV1Router } from "./routes/apiV1Routes.js";
 import { createConfigRouter } from "./routes/configRoutes.js";
+import { createPublicShareRouter } from "./routes/publicShareRoutes.js";
 import { createQuotaRouter } from "./routes/quotaRoutes.js";
 import { createSessionRouter } from "./routes/sessionRoutes.js";
 import type { JetHubClient } from "./jetHubClient.js";
 import { createQuotaService } from "./quotas.js";
 import type { SpawnFn, SpawnRecord } from "./runner.js";
-import { hostAndOriginGuard, isAllowedHost, isAllowedOrigin } from "./security.js";
+import { createRunService } from "./runService.js";
+import { runStore } from "./runStore.js";
+import { apiV1Guard, hostAndOriginGuard, isAllowedHost, isAllowedOrigin } from "./security.js";
 import { SessionRunner } from "./sessionRunner.js";
+import { shareStore } from "./shareStore.js";
+import { shellCollabStore } from "./shellCollabStore.js";
 import { configStore, defaultHome, logStore, sessionStore, validateWorkspace } from "./store.js";
 import { startWorkspaceCommand, type StreamingCommandHandle } from "./terminal.js";
 
@@ -27,6 +35,8 @@ export interface AppOptions {
   webRoot?: string;
   disablePty?: boolean;
   jetHub?: JetHubClient;
+  webhookFetchImpl?: typeof fetch;
+  webhookDelaysMs?: number[];
 }
 
 export interface RunningApp {
@@ -48,16 +58,25 @@ export function createApp(options: AppOptions = {}): RunningApp {
   const providers = providerStore(home);
   const attachments = attachmentStore(home);
   const plans = planStore(home);
+  const composers = composerStore(home);
+  const runs = runStore(home);
+  const artifacts = artifactStore(home);
+  const shares = shareStore(home);
+  const collab = shellCollabStore(home);
 
   // Reset any stale running states left over from an ungraceful gateway shutdown.
   sessions.recoverRunning();
   plans.recoverRunning();
+  runs.recoverRunning();
 
   const app = express();
   const server = createServer(app);
   const sessionSockets = new WebSocketServer({ noServer: true });
   const terminalSockets = new WebSocketServer({ noServer: true });
+  const shellSockets = new WebSocketServer({ noServer: true });
   const clients = new Map<string, Set<WebSocket>>();
+  const shellClients = new Set<WebSocket>();
+  const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const activeTerminals = new Set<StreamingCommandHandle>();
   const ptyManager = new PtyManager();
   const spawns: SpawnRecord[] = [];
@@ -77,6 +96,13 @@ export function createApp(options: AppOptions = {}): RunningApp {
     }
   }
 
+  function broadcastShell(frame: ShellWsFrame): void {
+    const message = JSON.stringify(frame);
+    for (const socket of shellClients) {
+      if (socket.readyState === socket.OPEN) socket.send(message);
+    }
+  }
+
   const runner = new SessionRunner({
     configs,
     sessions,
@@ -91,12 +117,52 @@ export function createApp(options: AppOptions = {}): RunningApp {
     broadcast,
   });
 
+  const runService = createRunService({
+    configs,
+    sessions,
+    logs,
+    attachments,
+    plans,
+    composers,
+    runs,
+    artifacts,
+    shares,
+    collab,
+    runner,
+    secrets,
+    stamp,
+    broadcastShell,
+    webhookFetchImpl: options.webhookFetchImpl,
+    webhookDelaysMs: options.webhookDelaysMs,
+  });
+
   const quotas = createQuotaService({ home, configs, jetHub: options.jetHub });
 
+  app.use("/api/public", createPublicShareRouter({ shares, artifacts }));
+  app.use(
+    "/api/v1",
+    apiV1Guard,
+    createApiV1Router({
+      sessions,
+      composers,
+      runs,
+      artifacts,
+      collab,
+      runService,
+      secrets,
+      broadcastShell,
+      typingTimers,
+      webhookFetchImpl: options.webhookFetchImpl,
+      webhookDelaysMs: options.webhookDelaysMs,
+    }),
+  );
   app.use("/api", hostAndOriginGuard);
   app.use("/api", createConfigRouter({ configs, pool, providers, runner, secrets }));
   app.use("/api", createQuotaRouter({ quotas }));
-  app.use("/api", createSessionRouter({ home, configs, sessions, logs, attachments, plans, runner, secrets, stamp }));
+  app.use(
+    "/api",
+    createSessionRouter({ home, configs, sessions, logs, attachments, plans, runner, composers, runService, secrets, stamp }),
+  );
 
   app.use("/api", (_req, res) => {
     sendJson(res, 404, { message: "找不到接口" });
@@ -136,8 +202,23 @@ export function createApp(options: AppOptions = {}): RunningApp {
       });
       return;
     }
+    if (url.pathname === "/ws/shell") {
+      shellSockets.handleUpgrade(request, socket, head, (ws) => {
+        shellSockets.emit("connection", ws, request);
+      });
+      return;
+    }
     socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
     socket.destroy();
+  });
+
+  shellSockets.on("connection", (socket) => {
+    shellClients.add(socket);
+    const ready: ShellWsFrame = { type: "shell.ready", serverTime: new Date().toISOString() };
+    socket.send(JSON.stringify(ready));
+    socket.on("close", () => {
+      shellClients.delete(socket);
+    });
   });
 
   sessionSockets.on("connection", (socket, request) => {
@@ -301,21 +382,27 @@ export function createApp(options: AppOptions = {}): RunningApp {
     server,
     spawns,
     async close() {
+      for (const timer of typingTimers.values()) clearTimeout(timer);
+      typingTimers.clear();
       runner.closeAll();
       ptyManager.closeAll();
       for (const handle of activeTerminals) {
         handle.kill();
       }
       activeTerminals.clear();
+      composers.flushAll();
       sessions.flushAll();
       logs.flush();
       for (const group of clients.values()) {
         for (const ws of group) ws.terminate();
       }
       clients.clear();
+      for (const ws of shellClients) ws.terminate();
+      shellClients.clear();
       await new Promise<void>((resolve) => {
         sessionSockets.close();
         terminalSockets.close();
+        shellSockets.close();
         server.close(() => resolve());
       });
     },

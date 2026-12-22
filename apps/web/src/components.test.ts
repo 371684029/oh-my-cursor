@@ -275,4 +275,115 @@ describe("web component interactions", () => {
     expect(wrapper.emitted("close")).toBeTruthy();
     expect(sessionStore.mode).toBe("plan");
   });
+
+  it("buildSessionMenuItems appends ?pin=1 for isolated new-tab links", async () => {
+    const { buildNavMenuItems, buildSessionMenuItems, withPinParam } = await import("./composables/useContextMenu");
+    expect(withPinParam("/diff/s-1")).toBe("/diff/s-1?pin=1");
+    expect(withPinParam("/plans?sessionId=s-1")).toBe("/plans?sessionId=s-1&pin=1");
+    const sessionItems = buildSessionMenuItems("s-1");
+    expect(sessionItems.find((item) => item.id === "open-session")?.href).toBe("/sessions/s-1?pin=1");
+    expect(sessionItems.find((item) => item.id === "open-diff")?.href).toBe("/diff/s-1?pin=1");
+    expect(sessionItems.find((item) => item.id === "open-logs")?.href).toBe("/logs/s-1?pin=1");
+    expect(sessionItems.find((item) => item.id === "open-plans")?.href).toBe("/plans?sessionId=s-1&pin=1");
+    const navItems = buildNavMenuItems("终端", "/terminal");
+    expect(navItems[0]?.href).toBe("/terminal?pin=1");
+  });
+
+  it("ChatComposer shows apiTyping indicator and emits IME composition events", async () => {
+    const wrapper = mount(ChatComposer, {
+      props: {
+        modelValue: "hello",
+        mode: "agent",
+        busy: false,
+        pending: [],
+        mentions: [],
+        notice: "",
+        othersRunning: 0,
+        usageLine: "",
+        usagePercent: null,
+        apiTyping: true,
+      },
+    });
+    expect(wrapper.find('[data-testid="api-typing-indicator"]').text()).toContain("API 正在输入");
+    const textarea = wrapper.find("textarea");
+    await textarea.trigger("compositionstart");
+    await textarea.trigger("compositionend");
+    expect(wrapper.emitted("compositionStart")?.length).toBe(1);
+    expect(wrapper.emitted("compositionEnd")?.length).toBe(1);
+  });
+
+  it("ShareView renders read-only summary snapshot and clean error state when revoked", async () => {
+    const ShareView = (await import("./views/ShareView.vue")).default;
+    const shareRouter = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/s/:token", component: ShareView }],
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          kind: "summary",
+          title: "任务结论快照",
+          createdAt: new Date().toISOString(),
+          payload: {
+            runId: "r-1",
+            sessionId: "s-1",
+            headline: "完成重构",
+            text: "一切正常",
+            state: "completed",
+            source: "api",
+            changedFilesCount: 2,
+            timing: { createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+            links: {},
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await shareRouter.push("/s/shr_valid_token_1234567890123456");
+    await shareRouter.isReady();
+    const wrapper = mount(ShareView, { global: { plugins: [shareRouter] } });
+    await flushPromises();
+    expect(wrapper.text()).toContain("任务结论快照");
+    expect(wrapper.text()).toContain("完成重构");
+    expect(wrapper.find("textarea").exists()).toBe(false);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "分享链接已过期或已撤销" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    await shareRouter.push("/s/shr_revoked_token_12345678901234");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="share-error"]').text()).toContain("已过期或已撤销");
+  });
+
+  it("DocsView renders usage documentation and copies curl example", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const DocsView = (await import("./views/DocsView.vue")).default;
+    const docsRouter = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/docs", component: DocsView },
+        { path: "/settings", component: { template: "<div />" } },
+      ],
+    });
+    await docsRouter.push("/docs");
+    await docsRouter.isReady();
+    const wrapper = mount(DocsView, { global: { plugins: [docsRouter] } });
+    expect(wrapper.text()).toContain("3.0.0 使用文档");
+    expect(wrapper.text()).toContain("右键新标签页与固定");
+    expect(wrapper.text()).toContain("OH_MY_CURSOR_API_TOKEN");
+
+    const copyBtn = wrapper.find(".copy-btn");
+    await copyBtn.trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalled();
+    expect(writeText.mock.calls[0]?.[0]).toContain("/api/v1/health");
+    expect(copyBtn.text()).toContain("已复制");
+  });
 });

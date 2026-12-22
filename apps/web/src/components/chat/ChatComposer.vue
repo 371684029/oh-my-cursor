@@ -13,6 +13,7 @@ const props = defineProps<{
   othersRunning: number;
   usageLine: string;
   usagePercent: number | null;
+  apiTyping?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -25,6 +26,8 @@ const emit = defineEmits<{
   (e: "pickFile", rel: string): void;
   (e: "clearMentions"): void;
   (e: "recallLast"): void;
+  (e: "compositionStart"): void;
+  (e: "compositionEnd"): void;
 }>();
 
 const composerInput = ref<HTMLTextAreaElement | null>(null);
@@ -174,7 +177,8 @@ onUnmounted(() => {
 
 <template>
   <div class="dock">
-    <div v-if="othersRunning || usageLine" class="dock-meta">
+    <div v-if="othersRunning || usageLine || apiTyping" class="dock-meta">
+      <span v-if="apiTyping" class="dock-api-typing" data-testid="api-typing-indicator">API 正在输入…</span>
       <span v-if="othersRunning" class="dock-warn">另有 {{ othersRunning }} 个会话正在修改当前仓库</span>
       <span v-if="usageLine" class="meter tabular-nums">{{ usageLine }}</span>
       <span v-if="usagePercent !== null" class="meter-track" :title="`上下文占比约 ${usagePercent}%`">
@@ -198,6 +202,8 @@ onUnmounted(() => {
         :rows="composerRows"
         :placeholder="modeCopy[mode].placeholder"
         @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
+        @compositionstart="emit('compositionStart')"
+        @compositionend="emit('compositionEnd')"
         @keydown="onKeydown"
         @paste="onPaste"
       />
@@ -296,6 +302,12 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.dock-api-typing {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .dock-warn {

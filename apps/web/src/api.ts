@@ -1,7 +1,9 @@
 import type {
   AgentId,
+  ArtifactWithShare,
   AttachmentMeta,
   ChatMode,
+  ComposerResponse,
   ConfigResponse,
   HealthResponse,
   KeyHint,
@@ -16,18 +18,25 @@ import type {
   LogSummary,
   ProviderApiBackend,
   ProviderResponse,
+  PublicShareResponse,
   QuotaClaimResponse,
   QuotasOverviewResponse,
+  RunDetailResponse,
+  RunSummary,
   SessionResponse,
   SessionSummary,
+  ShellCollabConfig,
+  WebhookDelivery,
 } from "@oh-my-cursor/protocol";
 
 export class ApiError extends Error {
   status: number;
+  code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -39,8 +48,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  const data = (await response.json().catch(() => ({}))) as { message?: string };
-  if (!response.ok) throw new ApiError(response.status, data.message || "请求失败");
+  const data = (await response.json().catch(() => ({}))) as { message?: string; code?: string };
+  if (!response.ok) throw new ApiError(response.status, data.message || "请求失败", data.code);
   return data as T;
 }
 
@@ -110,7 +119,7 @@ export function patchSessionTitle(id: string, title: string): Promise<SessionSum
 export function postMessage(
   id: string,
   body: { text: string; mode: ChatMode; attachmentIds: string[] },
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; runId?: string }> {
   return request(`/api/sessions/${id}/messages`, { method: "POST", body: JSON.stringify(body) });
 }
 
@@ -193,7 +202,7 @@ export function patchPlan(id: string, body: { title?: string; body?: string; sta
   return request(`/api/plans/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
 }
 
-export function executePlan(id: string): Promise<{ ok: boolean; sessionId: string }> {
+export function executePlan(id: string): Promise<{ ok: boolean; sessionId: string; runId?: string }> {
   return request(`/api/plans/${encodeURIComponent(id)}/execute`, { method: "POST", body: "{}" });
 }
 
@@ -226,4 +235,105 @@ export function patchQuotaPrefs(
 
 export function putQuotaSettings(dshHome: string): Promise<QuotasOverviewResponse> {
   return request("/api/quotas/settings", { method: "PUT", body: JSON.stringify({ dshHome }) });
+}
+
+// v3.0.0 collaboration, composer, runs, artifacts, shares, and webhooks
+export interface ApiV1HealthResponse {
+  ok: boolean;
+  version: string;
+  protocol: string;
+  authMode: "loopback" | "loopback+bearer";
+  tokenEnabled: boolean;
+  callbackAllowlistConfigured: boolean;
+  webhookSecretConfigured: boolean;
+}
+
+export function getApiV1Health(): Promise<ApiV1HealthResponse> {
+  return request("/api/v1/health");
+}
+
+export function getCollabConfig(): Promise<ShellCollabConfig> {
+  return request("/api/v1/collab-config");
+}
+
+export function putCollabConfig(patch: Partial<ShellCollabConfig>): Promise<ShellCollabConfig> {
+  return request("/api/v1/collab-config", { method: "PUT", body: JSON.stringify(patch) });
+}
+
+export function getComposer(sessionId: string): Promise<ComposerResponse> {
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/composer`);
+}
+
+export function patchComposer(
+  sessionId: string,
+  body: {
+    draft?: string;
+    mode?: ChatMode;
+    agentId?: AgentId | null;
+    model?: string | null;
+    attachmentIds?: string[];
+    expectedRevision?: number;
+    clientId?: string;
+    actor?: "web" | "api";
+    humanTyping?: boolean;
+    force?: boolean;
+  },
+): Promise<ComposerResponse> {
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/composer`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+}
+
+export function listRuns(params?: { sessionId?: string; limit?: number }): Promise<RunSummary[]> {
+  const qs = new URLSearchParams();
+  if (params?.sessionId) qs.set("sessionId", params.sessionId);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/v1/runs${suffix}`);
+}
+
+export function getRun(runId: string): Promise<RunDetailResponse> {
+  return request(`/api/v1/runs/${encodeURIComponent(runId)}`);
+}
+
+export function approveRunApi(runId: string): Promise<{ ok: boolean; execution: RunDetailResponse }> {
+  return request(`/api/v1/runs/${encodeURIComponent(runId)}/approve`, { method: "POST", body: "{}" });
+}
+
+export function cancelRunApi(runId: string): Promise<{ ok: boolean; run: RunDetailResponse }> {
+  return request(`/api/v1/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST", body: "{}" });
+}
+
+export function getRunArtifacts(runId: string): Promise<{ runId: string; artifacts: ArtifactWithShare[] }> {
+  return request(`/api/v1/runs/${encodeURIComponent(runId)}/artifacts`);
+}
+
+export function issueArtifactShare(
+  artifactId: string,
+  body?: { expiresInSec?: number; ttl?: "permanent" | "7d" | "30d" },
+): Promise<{ token: string; url: string; apiUrl: string; expiresAt?: string }> {
+  return request(`/api/v1/artifacts/${encodeURIComponent(artifactId)}/share`, {
+    method: "POST",
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+export function revokeArtifactShare(artifactId: string): Promise<{ ok: boolean; revoked: number }> {
+  return request(`/api/v1/artifacts/${encodeURIComponent(artifactId)}/share`, { method: "DELETE" });
+}
+
+export function revokeAllShares(): Promise<{ ok: boolean; revoked: number }> {
+  return request("/api/v1/shares/revoke-all", { method: "POST", body: "{}" });
+}
+
+export function testWebhook(callbackUrl?: string): Promise<WebhookDelivery> {
+  return request("/api/v1/webhooks/test", {
+    method: "POST",
+    body: JSON.stringify({ callbackUrl: callbackUrl || undefined }),
+  });
+}
+
+export function getPublicShare(token: string): Promise<PublicShareResponse> {
+  return request(`/api/public/share/${encodeURIComponent(token)}`);
 }

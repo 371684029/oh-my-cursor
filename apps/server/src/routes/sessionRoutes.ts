@@ -32,6 +32,8 @@ import { composePrompt } from "../prompt.js";
 import { readPromptImage, type PromptImage } from "../promptImages.js";
 import { launchAgent } from "../agentRegistry.js";
 import { redact } from "../redact.js";
+import type { composerStore } from "../composerStore.js";
+import { RunStartError, type createRunService } from "../runService.js";
 import type { SessionRunner } from "../sessionRunner.js";
 import { commandExists, isSessionId, type configStore, type logStore, type sessionStore, validateWorkspace } from "../store.js";
 import { runWorkspaceCommand } from "../terminal.js";
@@ -50,11 +52,13 @@ export function createSessionRouter(deps: {
   attachments: ReturnType<typeof attachmentStore>;
   plans: ReturnType<typeof planStore>;
   runner: SessionRunner;
+  composers?: ReturnType<typeof composerStore>;
+  runService?: ReturnType<typeof createRunService>;
   secrets: () => string[];
   stamp: (entry: Omit<LogEntry, "time">) => LogEntry;
 }): Router {
   const router = Router();
-  const { home, configs, sessions, logs, attachments, plans, runner, secrets, stamp } = deps;
+  const { home, configs, sessions, logs, attachments, plans, runner, composers, runService, secrets, stamp } = deps;
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 
   function titles(): Map<string, string> {
@@ -114,6 +118,7 @@ export function createSessionRouter(deps: {
       return;
     }
     runner.release(req.params.id);
+    composers?.remove(req.params.id);
     sessions.remove(req.params.id);
     logs.remove(req.params.id);
     attachments.removeBySession(req.params.id);
@@ -191,6 +196,28 @@ export function createSessionRouter(deps: {
       const invalidMode = parsed.error.issues.some((issue) => issue.path[0] === "mode");
       sendJson(res, 400, { message: invalidMode ? "模式无效" : "请输入内容" });
       return;
+    }
+    if (runService) {
+      try {
+        const origin = req.get("host") ? `${req.protocol}://${req.get("host")}` : undefined;
+        const started = await runService.startPromptRun({
+          sessionId: req.params.id,
+          text: parsed.data.text,
+          mode: parsed.data.mode,
+          attachmentIds: parsed.data.attachmentIds,
+          source: "web",
+          requestOrigin: origin,
+        });
+        composers?.clear(req.params.id, { actor: "web", force: true, clearAttachments: true, immediate: true });
+        res.json({ ok: true, sessionId: req.params.id, runId: started.run.id });
+        return;
+      } catch (error) {
+        if (error instanceof RunStartError) {
+          sendJson(res, error.status, { message: error.message });
+          return;
+        }
+        throw error;
+      }
     }
     const keys = runner.runKeys();
     if (keys.length === 0) {
@@ -279,7 +306,8 @@ export function createSessionRouter(deps: {
       sendJson(res, 404, { message: "找不到会话" });
       return;
     }
-    if (!runner.stop(req.params.id)) {
+    runService?.markSessionStopActor(req.params.id, "web");
+    if (!runner.stop(req.params.id, "web")) {
       sendJson(res, 409, { message: "没有正在运行的任务" });
       return;
     }
@@ -326,7 +354,7 @@ export function createSessionRouter(deps: {
     res.json(next);
   });
 
-  router.post("/plans/:id/execute", (req, res) => {
+  router.post("/plans/:id/execute", async (req, res) => {
     const plan = plans.read(req.params.id);
     if (!plan) {
       sendJson(res, 404, { message: "找不到计划" });
@@ -335,6 +363,31 @@ export function createSessionRouter(deps: {
     if (plan.status !== "draft") {
       sendJson(res, 409, { message: "这份计划不能执行" });
       return;
+    }
+    if (runService) {
+      const text = redact(executePlanPrompt(plan), secrets());
+      plans.mark(plan.id, "running");
+      try {
+        const origin = req.get("host") ? `${req.protocol}://${req.get("host")}` : undefined;
+        const started = await runService.startPromptRun({
+          sessionId: plan.sessionId,
+          text,
+          mode: "agent",
+          attachmentIds: [],
+          source: "web",
+          planId: plan.id,
+          requestOrigin: origin,
+        });
+        res.json({ ok: true, sessionId: plan.sessionId, runId: started.run.id });
+        return;
+      } catch (error) {
+        plans.mark(plan.id, "draft");
+        if (error instanceof RunStartError) {
+          sendJson(res, error.status, { message: error.message });
+          return;
+        }
+        throw error;
+      }
     }
     if (!runner.reserve(plan.sessionId)) {
       sendJson(res, 409, { message: "这个会话已有任务在运行" });

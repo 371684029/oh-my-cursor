@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { NextFunction, Request, Response } from "express";
 
@@ -90,5 +91,67 @@ export function hostAndOriginGuard(req: Request, res: Response, next: NextFuncti
     res.status(403).json({ message: "不允许的跨站请求" });
     return;
   }
+  next();
+}
+
+function digest(value: string): Buffer {
+  return crypto.createHash("sha256").update(value, "utf8").digest();
+}
+
+export function hasValidBearerToken(req: Pick<IncomingMessage, "headers">): boolean {
+  const configured = (process.env.OH_MY_CURSOR_API_TOKEN ?? "").trim();
+  if (!configured) return false;
+  const auth = firstHeaderValue(req.headers.authorization);
+  const match = /^Bearer\s+(.+)$/i.exec(auth);
+  if (!match?.[1]) return false;
+  return crypto.timingSafeEqual(digest(match[1].trim()), digest(configured));
+}
+
+export function apiV1AuthMode(): "loopback" | "loopback+bearer" {
+  return (process.env.OH_MY_CURSOR_API_TOKEN ?? "").trim() ? "loopback+bearer" : "loopback";
+}
+
+function isSameOriginBrowserRequest(req: Request): boolean {
+  const host = firstHeaderValue(req.headers.host).toLowerCase();
+  const origin = firstHeaderValue(req.headers.origin);
+  if (origin) {
+    return isAllowedOrigin(req) && Boolean(host);
+  }
+  const referer = firstHeaderValue(req.headers.referer);
+  if (!referer) return false;
+  try {
+    const refUrl = new URL(referer);
+    const refHost = refUrl.host.toLowerCase();
+    return Boolean(host) && (refHost === host || (isLoopbackHost(normalizeHostname(refHost)) && isLoopbackHost(host)));
+  } catch {
+    return false;
+  }
+}
+
+export function apiV1Guard(req: Request, res: Response, next: NextFunction): void {
+  if (!isAllowedHost(req)) {
+    res.status(403).json({ message: "不允许的访问主机" });
+    return;
+  }
+  const tokenConfigured = apiV1AuthMode() === "loopback+bearer";
+  if (tokenConfigured) {
+    if (hasValidBearerToken(req)) {
+      res.locals.apiActor = "api";
+      next();
+      return;
+    }
+    if (isSameOriginBrowserRequest(req)) {
+      res.locals.apiActor = "web";
+      next();
+      return;
+    }
+    res.status(401).json({ message: "需要有效的 API Bearer 令牌" });
+    return;
+  }
+  if (!SAFE_METHODS.has(req.method.toUpperCase()) && !isAllowedOrigin(req)) {
+    res.status(403).json({ message: "不允许的跨站请求" });
+    return;
+  }
+  res.locals.apiActor = "api";
   next();
 }

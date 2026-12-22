@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { FolderGit2, Gift, PanelLeftClose, Settings, SquarePen } from "lucide-vue-next";
+import { BookOpen, FolderGit2, Gift, PanelLeftClose, Settings, SquarePen } from "lucide-vue-next";
 import { ApiError } from "../api";
+import { buildNavMenuItems, buildSessionMenuItems, showContextMenu } from "../composables/useContextMenu";
+import { latestRunBySession } from "../composables/useShellSocket";
 import { useQuotasStore } from "../stores/quotas";
 import { useSessionStore } from "../stores/session";
 
@@ -42,6 +44,7 @@ function relativeTime(iso: string): string {
 }
 
 function startRename(id: string, current: string, event: Event): void {
+  event.preventDefault();
   event.stopPropagation();
   editingId.value = id;
   editDraft.value = current || "未命名";
@@ -83,19 +86,18 @@ async function startNewChat(): Promise<void> {
   emit("close");
 }
 
-async function choose(id: string): Promise<void> {
-  if (editingId.value) return;
-  notice.value = "";
-  const blocked = await store.openSession(id);
-  if (blocked) {
-    notice.value = blocked;
+function onSessionClick(id: string, event: MouseEvent): void {
+  if (editingId.value === id) {
+    event.preventDefault();
     return;
   }
-  if (route.path !== "/") await router.push("/");
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+  notice.value = "";
   emit("close");
 }
 
 async function remove(id: string, event: Event): Promise<void> {
+  event.preventDefault();
   event.stopPropagation();
   notice.value = "";
   try {
@@ -154,14 +156,15 @@ async function remove(id: string, event: Event): Promise<void> {
       <p v-if="notice" class="notice">{{ notice }}</p>
       <p v-if="store.sessions.length === 0" class="empty" data-testid="session-empty">还没有对话</p>
       <p v-else-if="visible.length === 0" class="empty">没有匹配的对话</p>
-      <button
+      <router-link
         v-for="session in visible"
         :key="session.id"
-        type="button"
+        :to="`/sessions/${session.id}`"
         class="row"
         :class="{ active: session.id === store.sessionId }"
         data-testid="session-row"
-        @click="choose(session.id)"
+        @click="onSessionClick(session.id, $event)"
+        @contextmenu="showContextMenu($event, buildSessionMenuItems(session.id))"
       >
         <i v-if="session.status === 'running'" class="dot running" aria-label="运行中" />
         <i v-else-if="session.status === 'error'" class="dot error" aria-label="异常" />
@@ -172,23 +175,24 @@ async function remove(id: string, event: Event): Promise<void> {
           type="text"
           maxlength="80"
           data-testid="session-rename-input"
-          @click.stop
+          @click.prevent.stop
           @blur="commitRename(session.id)"
           @keydown="onRenameKeydown(session.id, $event)"
         />
         <span
           v-else
           class="name"
-          title="双击重命名"
+          title="双击重命名，右键可新标签页打开"
           data-testid="session-row-title"
           @dblclick="startRename(session.id, session.title || '未命名', $event)"
         >
           {{ session.title || "未命名" }}
         </span>
+        <span v-if="latestRunBySession[session.id]?.source === 'api'" class="api-tag">API</span>
         <span v-if="session.status === 'running'" class="when">进行中</span>
         <span v-else class="when">{{ relativeTime(session.updatedAt) }}</span>
         <span class="remove" title="删除会话" aria-label="删除会话" @click="remove(session.id, $event)">×</span>
-      </button>
+      </router-link>
     </div>
 
     <router-link
@@ -198,6 +202,7 @@ async function remove(id: string, event: Event): Promise<void> {
       :title="`当前有 ${quotas.claimableCount} 个平台有积分可领取`"
       data-testid="sidebar-claimable"
       @click="emit('close')"
+      @contextmenu="showContextMenu($event, buildNavMenuItems('额度', '/quotas?filter=claimable'))"
     >
       <span class="claim-banner-left">
         <Gift :size="13" aria-hidden="true" />
@@ -211,21 +216,49 @@ async function remove(id: string, event: Event): Promise<void> {
         <i class="dot" :class="{ live: store.connectionLive }" />
         <span class="status-text">{{ store.connection }}</span>
       </span>
-      <router-link
-        class="ghost"
-        :class="{ 'nav-active': route.path.startsWith('/settings') }"
-        to="/settings"
-        data-testid="open-settings"
-        @click="emit('close')"
-      >
-        <Settings :size="14" aria-hidden="true" />
-        设置
-      </router-link>
+      <div class="footer-links">
+        <router-link
+          class="ghost"
+          :class="{ 'nav-active': route.path.startsWith('/docs') }"
+          to="/docs"
+          data-testid="open-docs"
+          title="使用文档与接口说明"
+          @click="emit('close')"
+          @contextmenu="showContextMenu($event, buildNavMenuItems('使用文档', '/docs'))"
+        >
+          <BookOpen :size="14" aria-hidden="true" />
+          文档
+        </router-link>
+        <router-link
+          class="ghost"
+          :class="{ 'nav-active': route.path.startsWith('/settings') }"
+          to="/settings"
+          data-testid="open-settings"
+          @click="emit('close')"
+          @contextmenu="showContextMenu($event, buildNavMenuItems('设置', '/settings'))"
+        >
+          <Settings :size="14" aria-hidden="true" />
+          设置
+        </router-link>
+      </div>
     </div>
   </aside>
 </template>
 
 <style scoped>
+.row {
+  text-decoration: none;
+}
+
+.api-tag {
+  flex: none;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--accent);
+  opacity: 0.9;
+  font-weight: 600;
+}
+
 .claim-banner {
   margin: 0 10px 8px;
   padding: 7px 10px;
@@ -265,5 +298,12 @@ async function remove(id: string, event: Event): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.footer-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
 }
 </style>

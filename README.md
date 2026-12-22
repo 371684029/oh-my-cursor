@@ -8,6 +8,8 @@
 |:---:|:---:|:---:|
 | ![Diff](./docs/screenshot_1_2_diff.png) | ![终端](./docs/screenshot_1_2_terminal.png) | ![日志](./docs/screenshot_1_2_logs.png) |
 
+**3.0.0**：升级为同屏协作式 Agent 壳。新增 `/api/v1` 控制接口与 `/ws/shell` 实时同步（支持逐字输入、人工优先保护、计划审批与幂等执行）、脱敏日志/Diff/计划/结论只读快照 `/s/:token` 与签名回调，以及全部会话和功能入口的右键新标签页打开（带 `?pin=1` 独立隔离）。界面内可从侧栏「文档」、设置页或 `⌘K` 打开 `/docs` 查看完整操作说明与可复制示例，详见 [3.0.0 使用文档](./docs/3.0.0-guide.md) 与 [3.0.0 规划](./docs/3.0.0-planning.md)。
+
 **2.0.0**：编码内核改为 Agent Client Protocol 稳定 v1。设置里选择 Cursor、grok build、OpenCode、Claude 或 Codex，网关作为 Client 用 stdio 连接该代理。对话、计划、Diff 和终端仍是原来的页面。代理改文件时，对话和会话 Diff 按下面「文件改动」一节记录。详见 [2.0.0 规划](./docs/2.0.0-planning.md)。
 
 **1.2.0**：全站切换 Cursor 风格中性石墨深色视觉体系，重构静默顶栏与可折叠侧栏（`⌘B`），新增 `⌘K` 轻量命令面板、对话空态迎宾工作区、收敛式输入舱（模式下拉 + `Shift+Tab` + 圆形发送按钮）、工具执行单行时间线、Markdown 代码块一键复制，以及 Diff 左右双栏审阅与行号列。网关默认只听回环地址（`2.4.0` 起默认端口调整为 `38787`），不再信任请求自带的 `X-Forwarded-*`。详见 [1.2.0 规划](./docs/1.2.0-planning.md)。
@@ -236,6 +238,8 @@ ZCode 要过验证码，一键领取会跳过。要领它，点那一行的「�
 - [2.2.0 规划](./docs/2.2.0-planning.md)
 - [2.3.0 规划](./docs/2.3.0-planning.md)
 - [2.4.0 规划](./docs/2.4.0-planning.md)
+- [3.0.0 使用文档](./docs/3.0.0-guide.md)
+- [3.0.0 规划](./docs/3.0.0-planning.md)
 - [1.2.0 规划](./docs/1.2.0-planning.md)
 - [开发规范与产品边界](./docs/development-guidelines.md)
 - [额度与签到](./docs/quotas.md)

@@ -6,8 +6,10 @@ import {
   type AgentEvent,
   type AgentId,
   type ChatMode,
+  type ControlActor,
   type LogEntry,
   type SessionResponse,
+  type TokenUsage,
 } from "@oh-my-cursor/protocol";
 import { launchAgent } from "./agentRegistry.js";
 import { openAcpAgent, type AcpEffect, type AcpHandle } from "./acpClient.js";
@@ -21,17 +23,46 @@ import { redact } from "./redact.js";
 import type { SpawnFn, SpawnRecord } from "./runner.js";
 import type { configStore, logStore, sessionStore } from "./store.js";
 
+export interface RunFinishInfo {
+  exitCode: number;
+  stopped: boolean;
+  canceledBy?: ControlActor;
+  spawnFailed: boolean;
+  errorMessage?: string;
+  planId?: string;
+  usage?: TokenUsage;
+  totals?: TokenUsage;
+  contextWindow?: { used: number; size: number };
+}
+
+export interface RunMeta {
+  runId?: string;
+  actor?: ControlActor;
+  agentId?: AgentId;
+  model?: string;
+  onEvent?: (event: AgentEvent) => void;
+  onPlanCreated?: (planId: string) => void;
+  onFinished?: (info: RunFinishInfo) => void;
+}
+
 interface Attempt {
   id: number;
   sessionId: string;
   stopped: boolean;
+  canceledBy?: ControlActor;
   spawnFailed: boolean;
   sawOutput: boolean;
   failureText: string;
+  errorMessage?: string;
   keyId: string;
   planId?: string;
+  createdPlanId?: string;
   planBody?: string;
   planDismissed?: boolean;
+  lastUsage?: TokenUsage;
+  totals?: TokenUsage;
+  contextWindow?: { used: number; size: number };
+  meta?: RunMeta;
   cancelTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -82,8 +113,8 @@ export class SessionRunner {
     return [...new Set([...this.runs.keys(), ...this.starting])];
   }
 
-  runKeys(): PoolKey[] {
-    const agentId = this.deps.configs.read().agentId;
+  runKeys(agentIdOverride?: AgentId): PoolKey[] {
+    const agentId = agentIdOverride ?? this.deps.configs.read().agentId;
     if (!agentNeedsGatewayAuth(agentId)) {
       return [{ id: "external", secret: "", source: "local" }];
     }
@@ -126,13 +157,15 @@ export class SessionRunner {
     this.save(session, { immediate });
     if (log) this.deps.logs.append(session.id, this.deps.stamp(log));
     this.deps.broadcast(session.id, { type: "event", event: safe });
+    this.runs.get(session.id)?.meta?.onEvent?.(safe);
   }
 
-  stop(sessionId: string): boolean {
+  stop(sessionId: string, actor: ControlActor = "web"): boolean {
     const attempt = this.runs.get(sessionId);
     if (!attempt) return false;
-    this.deps.logs.append(sessionId, this.deps.stamp({ kind: "system", summary: "已停止", raw: {} }));
+    this.deps.logs.append(sessionId, this.deps.stamp({ kind: "system", summary: "已停止", raw: { by: actor } }));
     attempt.stopped = true;
+    attempt.canceledBy = attempt.canceledBy ?? actor;
     const handle = this.agents.get(sessionId)?.handle;
     handle?.cancel();
     attempt.cancelTimer = setTimeout(() => {
@@ -190,12 +223,20 @@ export class SessionRunner {
     mode: ChatMode,
     planId?: string,
     images: PromptImage[] = [],
+    meta?: RunMeta,
   ): void {
     const key = keys[offset];
     if (!key) {
       this.runs.delete(session.id);
       if (planId) this.deps.plans.mark(planId, "draft");
       this.finish(session.id, 1, "密钥不可用");
+      meta?.onFinished?.({
+        exitCode: 1,
+        stopped: false,
+        spawnFailed: false,
+        errorMessage: "密钥不可用",
+        planId,
+      });
       return;
     }
     const attempt: Attempt = {
@@ -207,6 +248,7 @@ export class SessionRunner {
       failureText: "",
       keyId: key.id,
       planId,
+      meta,
     };
     this.starting.delete(session.id);
     this.runs.set(session.id, attempt);
@@ -230,7 +272,7 @@ export class SessionRunner {
       return;
     }
     try {
-      const opened = await this.openAgent(session, key);
+      const opened = await this.openAgent(session, key, attempt.meta);
       if (this.runs.get(session.id)?.id !== attempt.id) return;
       if (attempt.stopped) {
         this.finishTurn(attempt, 0, mode, planId);
@@ -276,7 +318,7 @@ export class SessionRunner {
           this.runs.delete(session.id);
           return;
         }
-        this.beginRun(live, text, keys, offset + 1, mode, planId, images);
+        this.beginRun(live, text, keys, offset + 1, mode, planId, images, attempt.meta);
         return;
       }
       if (result.exitCode === 0 && attempt.keyId !== "provider-local" && attempt.keyId !== "external") {
@@ -291,8 +333,19 @@ export class SessionRunner {
     }
   }
 
-  private async openAgent(session: SessionResponse, key: PoolKey): Promise<{ handle: AcpHandle; fresh: boolean }> {
-    const config = this.deps.configs.read();
+  private async openAgent(
+    session: SessionResponse,
+    key: PoolKey,
+    override?: { agentId?: AgentId; model?: string },
+  ): Promise<{ handle: AcpHandle; fresh: boolean }> {
+    const baseConfig = this.deps.configs.read();
+    const config = override?.agentId || override?.model !== undefined
+      ? {
+          ...baseConfig,
+          agentId: override.agentId ?? baseConfig.agentId,
+          model: override.model !== undefined ? override.model : baseConfig.model,
+        }
+      : baseConfig;
     const launch = launchAgent(config);
     const signature = [launch.cmd, ...launch.args].join("\0");
     const existing = this.agents.get(session.id);
@@ -377,6 +430,7 @@ export class SessionRunner {
       return;
     }
     if (effect.type === "context") {
+      attempt.contextWindow = { used: effect.used, size: effect.size };
       this.pushEvent(session, { type: "context.reported", used: effect.used, size: effect.size }, undefined, { immediate: true });
       return;
     }
@@ -393,6 +447,8 @@ export class SessionRunner {
       const totals = addUsage(session.usageTotals ?? emptyUsage(), effect.usage);
       session.usageTotals = totals;
       session.lastUsage = effect.usage;
+      attempt.lastUsage = effect.usage;
+      attempt.totals = totals;
       this.pushEvent(
         session,
         { type: "usage.reported", turn: effect.usage, totals },
@@ -413,35 +469,6 @@ export class SessionRunner {
     }
     attempt.planDismissed = false;
     attempt.planBody = effect.body;
-  }
-
-  private syncPlan(
-    session: SessionResponse,
-    code: number,
-    mode: ChatMode,
-    planId: string | undefined,
-    stopped: boolean,
-    spawnFailed: boolean,
-    planBody: string | undefined,
-    planDismissed = false,
-  ): void {
-    const ok = code === 0 && !stopped && !spawnFailed;
-    if (planId) {
-      this.deps.plans.mark(planId, ok ? "done" : "draft");
-      return;
-    }
-    const fromAgent = planBody?.trim() ?? "";
-    if (planDismissed && !fromAgent) return;
-    if (!ok || (mode !== "plan" && !fromAgent)) return;
-    const turn = lastTurn(session.blocks);
-    const body = redact(fromAgent || turn.body, this.deps.secrets()).trim();
-    if (!body) return;
-    const created = this.deps.plans.create({
-      sessionId: session.id,
-      prompt: redact(turn.prompt, this.deps.secrets()),
-      body,
-    });
-    this.pushEvent(session, { type: "plan.created", planId: created.id }, undefined, { immediate: true });
   }
 
   private finish(sessionId: string, code: number, message: string, errorCode = "exit"): void {
@@ -465,31 +492,89 @@ export class SessionRunner {
   private finishTurn(attempt: Attempt, code: number, mode: ChatMode, planId?: string): void {
     if (attempt.cancelTimer) clearTimeout(attempt.cancelTimer);
     if (this.runs.get(attempt.sessionId)?.id !== attempt.id) return;
-    this.runs.delete(attempt.sessionId);
     const live = this.deps.sessions.read(attempt.sessionId);
-    if (!live) return;
+    if (!live) {
+      this.runs.delete(attempt.sessionId);
+      return;
+    }
     if (attempt.spawnFailed) {
-      this.pushEvent(live, { type: "session.error", message: "启动失败，请安装或升级这个代理", code: "spawn" }, {
+      attempt.errorMessage = "启动失败，请安装或升级这个代理";
+      this.pushEvent(live, { type: "session.error", message: attempt.errorMessage, code: "spawn" }, {
         kind: "error",
         summary: "启动失败",
         raw: {},
       });
     } else if (!attempt.stopped && code !== 0 && live.status !== "error") {
       const auth = !attempt.sawOutput && isAuthFailure(attempt.failureText);
-      const message = auth ? "密钥不可用" : "运行失败";
-      this.pushEvent(live, { type: "session.error", message, code: "exit" }, {
+      attempt.errorMessage = auth ? "密钥不可用" : "运行失败";
+      this.pushEvent(live, { type: "session.error", message: attempt.errorMessage, code: "exit" }, {
         kind: "error",
-        summary: message,
+        summary: attempt.errorMessage,
         raw: {},
       });
     }
     const again = this.deps.sessions.read(attempt.sessionId) ?? live;
-    this.syncPlan(again, code, mode, planId, attempt.stopped, attempt.spawnFailed, attempt.planBody, attempt.planDismissed);
+    const createdPlanId = this.syncPlanWithReturn(
+      again,
+      code,
+      mode,
+      planId,
+      attempt.stopped,
+      attempt.spawnFailed,
+      attempt.planBody,
+      attempt.planDismissed,
+    );
+    if (createdPlanId) {
+      attempt.createdPlanId = createdPlanId;
+      this.pushEvent(again, { type: "plan.created", planId: createdPlanId }, undefined, { immediate: true });
+      attempt.meta?.onPlanCreated?.(createdPlanId);
+    }
     this.pushEvent(
       again,
       { type: "session.finished", exitCode: code },
       { kind: "result", summary: "进程退出", raw: { exitCode: code } },
       { immediate: true },
     );
+    this.runs.delete(attempt.sessionId);
+    attempt.meta?.onFinished?.({
+      exitCode: code,
+      stopped: attempt.stopped,
+      canceledBy: attempt.canceledBy,
+      spawnFailed: attempt.spawnFailed,
+      errorMessage: attempt.errorMessage,
+      planId: createdPlanId ?? planId,
+      usage: attempt.lastUsage,
+      totals: attempt.totals ?? again.usageTotals,
+      contextWindow: attempt.contextWindow,
+    });
+  }
+
+  private syncPlanWithReturn(
+    session: SessionResponse,
+    code: number,
+    mode: ChatMode,
+    planId: string | undefined,
+    stopped: boolean,
+    spawnFailed: boolean,
+    planBody: string | undefined,
+    planDismissed = false,
+  ): string | undefined {
+    const ok = code === 0 && !stopped && !spawnFailed;
+    if (planId) {
+      this.deps.plans.mark(planId, ok ? "done" : "draft");
+      return undefined;
+    }
+    const fromAgent = planBody?.trim() ?? "";
+    if (planDismissed && !fromAgent) return undefined;
+    if (!ok || (mode !== "plan" && !fromAgent)) return undefined;
+    const turn = lastTurn(session.blocks);
+    const body = redact(fromAgent || turn.body, this.deps.secrets()).trim();
+    if (!body) return undefined;
+    const created = this.deps.plans.create({
+      sessionId: session.id,
+      prompt: redact(turn.prompt, this.deps.secrets()),
+      body,
+    });
+    return created.id;
   }
 }

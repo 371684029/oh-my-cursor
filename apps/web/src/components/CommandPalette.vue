@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
+  BookOpen,
   Coins,
   Gift,
   GitCompare,
@@ -34,7 +35,7 @@ interface PaletteItem {
   group: "操作" | "模式" | "会话";
   label: string;
   hint?: string;
-  icon: "new" | "sidebar" | "quotas" | "claim" | "diff" | "terminal" | "plans" | "logs" | "settings" | "mode" | "session";
+  icon: "new" | "sidebar" | "quotas" | "claim" | "diff" | "terminal" | "plans" | "logs" | "docs" | "settings" | "mode" | "session";
   run: () => unknown;
 }
 
@@ -138,6 +139,14 @@ const allItems = computed<PaletteItem[]>(() => {
       hint: "事件流记录",
       icon: "logs",
       run: () => router.push(store.sessionId ? `/logs/${store.sessionId}` : "/logs"),
+    },
+    {
+      id: "act-docs",
+      group: "操作",
+      label: "打开使用文档与接口说明",
+      hint: "3.0.0 操作指南与 curl 示例",
+      icon: "docs",
+      run: () => router.push("/docs"),
     },
     {
       id: "act-settings",
@@ -273,6 +282,7 @@ function onKeydown(event: KeyboardEvent): void {
             <Terminal v-else-if="item.icon === 'terminal'" :size="14" aria-hidden="true" />
             <ListChecks v-else-if="item.icon === 'plans'" :size="14" aria-hidden="true" />
             <ScrollText v-else-if="item.icon === 'logs'" :size="14" aria-hidden="true" />
+            <BookOpen v-else-if="item.icon === 'docs'" :size="14" aria-hidden="true" />
             <Settings v-else-if="item.icon === 'settings'" :size="14" aria-hidden="true" />
             <Sparkles v-else-if="item.icon === 'mode'" :size="14" aria-hidden="true" />
             <MessageSquare v-else :size="14" aria-hidden="true" />

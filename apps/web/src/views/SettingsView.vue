@@ -1,7 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { AGENT_CHOICES, agentNeedsGatewayAuth, type AgentId, type ProviderApiBackend } from "@oh-my-cursor/protocol";
-import { ApiError, getProvider, putProvider } from "../api";
+import {
+  AGENT_CHOICES,
+  agentNeedsGatewayAuth,
+  type AgentId,
+  type ProviderApiBackend,
+  type ShareTtl,
+} from "@oh-my-cursor/protocol";
+import {
+  ApiError,
+  getApiV1Health,
+  getCollabConfig,
+  getProvider,
+  putCollabConfig,
+  putProvider,
+  revokeAllShares,
+  testWebhook,
+} from "../api";
+import { collabConfigState } from "../composables/useShellSocket";
 import { useSessionStore } from "../stores/session";
 
 const store = useSessionStore();
@@ -20,6 +36,19 @@ const providerToken = ref("");
 const providerBackend = ref<ProviderApiBackend>("chat_completions");
 const providerSetDefault = ref(false);
 const providerHint = ref("");
+
+const collabFollowFocus = ref(true);
+const collabAutoShare = ref(true);
+const collabShareTtl = ref<ShareTtl>("permanent");
+const collabPublicBaseUrl = ref("");
+const collabRetentionRuns = ref(200);
+const collabCallbackUrl = ref("");
+const apiTokenEnabled = ref(false);
+const callbackAllowlistReady = ref(false);
+const webhookTesting = ref(false);
+const webhookFeedback = ref("");
+const confirmingRevokeAll = ref(false);
+const revokeFeedback = ref("");
 
 const backends: Array<{ id: ProviderApiBackend; label: string }> = [
   { id: "chat_completions", label: "OpenAI 兼容" },
@@ -71,8 +100,26 @@ async function loadProvider(): Promise<void> {
   providerHint.value = provider.keyHint;
 }
 
+async function loadCollab(): Promise<void> {
+  try {
+    const [cfg, v1] = await Promise.all([getCollabConfig(), getApiV1Health()]);
+    collabFollowFocus.value = cfg.followFocus;
+    collabAutoShare.value = cfg.autoShare;
+    collabShareTtl.value = cfg.shareTtl;
+    collabPublicBaseUrl.value = cfg.publicBaseUrl;
+    collabRetentionRuns.value = cfg.artifactRetentionRuns;
+    collabCallbackUrl.value = cfg.defaultCallbackUrl;
+    collabConfigState.value = cfg;
+    apiTokenEnabled.value = v1.tokenEnabled;
+    callbackAllowlistReady.value = v1.callbackAllowlistConfigured;
+  } catch {
+    // Keep defaults if v1 endpoint unavailable.
+  }
+}
+
 onMounted(() => {
   void loadProvider();
+  void loadCollab();
 });
 
 async function addKeys(): Promise<void> {
@@ -102,6 +149,15 @@ async function save(): Promise<void> {
       setAsDefault: providerSetDefault.value,
       token: providerToken.value.trim() || undefined,
     });
+    const savedCollab = await putCollabConfig({
+      followFocus: collabFollowFocus.value,
+      autoShare: collabAutoShare.value,
+      shareTtl: collabShareTtl.value,
+      publicBaseUrl: collabPublicBaseUrl.value.trim(),
+      artifactRetentionRuns: Number(collabRetentionRuns.value) || 200,
+      defaultCallbackUrl: collabCallbackUrl.value.trim(),
+    });
+    collabConfigState.value = savedCollab;
     providerToken.value = "";
     await loadProvider();
     await store.refresh();
@@ -129,6 +185,34 @@ async function remove(id: string): Promise<void> {
     await store.deleteKey(id);
   } catch (caught) {
     error.value = caught instanceof ApiError ? caught.message : "移除失败";
+  }
+}
+
+async function runWebhookTest(): Promise<void> {
+  webhookTesting.value = true;
+  webhookFeedback.value = "";
+  try {
+    const result = await testWebhook(collabCallbackUrl.value.trim() || undefined);
+    webhookFeedback.value = result.status === "delivered" ? "测试回调已送达" : result.lastError || "回调发送失败";
+  } catch (caught) {
+    webhookFeedback.value = caught instanceof ApiError ? caught.message : "回调发送失败";
+  } finally {
+    webhookTesting.value = false;
+  }
+}
+
+async function handleRevokeAll(): Promise<void> {
+  if (!confirmingRevokeAll.value) {
+    confirmingRevokeAll.value = true;
+    revokeFeedback.value = "";
+    return;
+  }
+  confirmingRevokeAll.value = false;
+  try {
+    const result = await revokeAllShares();
+    revokeFeedback.value = `已撤销 ${result.revoked} 条分享链接`;
+  } catch (caught) {
+    revokeFeedback.value = caught instanceof ApiError ? caught.message : "撤销失败";
   }
 }
 </script>
@@ -222,6 +306,80 @@ async function remove(id: string): Promise<void> {
             <option v-for="item in backends" :key="item.id" :value="item.id">{{ item.label }}</option>
           </select>
         </template>
+      </section>
+
+      <section class="section" data-testid="collab-settings">
+        <h2>上下游协作与分享</h2>
+        <router-link class="link" to="/docs" data-testid="settings-open-docs">查看 3.0.0 操作说明与接口文档 →</router-link>
+        <label class="check">
+          <input v-model="collabFollowFocus" type="checkbox" data-testid="collab-follow-focus" />
+          跟随上游切换会话
+        </label>
+        <p class="note">开启后，上游请求聚焦会话时，当前窗口会自动切换（带 <code>?pin=1</code> 的独立标签页不受影响）。</p>
+
+        <label class="check">
+          <input v-model="collabAutoShare" type="checkbox" data-testid="collab-auto-share" />
+          任务结束后自动生成脱敏分享链接
+        </label>
+        <p class="note">自动为日志、Diff、计划与结论生成只读快照链接。</p>
+
+        <label for="share-ttl">分享链接有效期</label>
+        <select id="share-ttl" v-model="collabShareTtl" data-testid="collab-share-ttl">
+          <option value="permanent">永久</option>
+          <option value="7d">7 天</option>
+          <option value="30d">30 天</option>
+        </select>
+
+        <label for="public-base-url">对外链接前缀（可选）</label>
+        <input
+          id="public-base-url"
+          v-model="collabPublicBaseUrl"
+          autocomplete="off"
+          placeholder="例如 https://agent.internal.example.com"
+          data-testid="collab-public-base-url"
+        />
+
+        <label for="artifact-retention">快照保留最近任务数</label>
+        <input
+          id="artifact-retention"
+          v-model.number="collabRetentionRuns"
+          type="number"
+          min="10"
+          max="5000"
+          data-testid="collab-retention"
+        />
+
+        <label for="default-callback-url">默认完成回调地址（可选）</label>
+        <div class="add">
+          <input
+            id="default-callback-url"
+            v-model="collabCallbackUrl"
+            autocomplete="off"
+            placeholder="https://downstream.example.com/webhook"
+            data-testid="collab-callback-url"
+          />
+          <button
+            type="button"
+            class="ghost"
+            :disabled="webhookTesting || !collabCallbackUrl.trim()"
+            @click="runWebhookTest"
+          >
+            {{ webhookTesting ? "发送中…" : "测试回调" }}
+          </button>
+        </div>
+        <p v-if="webhookFeedback" class="note">{{ webhookFeedback }}</p>
+        <p class="note">
+          控制接口保护：{{ apiTokenEnabled ? "已启用 Bearer 令牌校验" : "仅限本机回环访问（可设置 OH_MY_CURSOR_API_TOKEN 启用令牌）" }}；
+          回调目标白名单：{{ callbackAllowlistReady ? "已配置" : "未配置（设置 OH_MY_CURSOR_CALLBACK_ALLOWLIST 后生效）" }}
+        </p>
+
+        <div class="revoke-row">
+          <button type="button" class="ghost danger-btn" data-testid="revoke-all-shares" @click="handleRevokeAll">
+            {{ confirmingRevokeAll ? "再次点击确认撤销全部" : "一键撤销所有分享链接" }}
+          </button>
+          <button v-if="confirmingRevokeAll" type="button" class="ghost" @click="confirmingRevokeAll = false">取消</button>
+          <span v-if="revokeFeedback" class="note">{{ revokeFeedback }}</span>
+        </div>
       </section>
 
       <p v-if="notice" class="ok" data-testid="settings-notice">{{ notice }}</p>
@@ -372,5 +530,16 @@ code {
 .note strong {
   color: var(--text);
   font-weight: 600;
+}
+
+.revoke-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.danger-btn {
+  color: var(--red);
 }
 </style>
